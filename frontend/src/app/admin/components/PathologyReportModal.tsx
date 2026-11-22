@@ -32,7 +32,7 @@ interface PatientTestRecord {
     sampleReceived?: any;
     tests?: any[];
     testResults?: TestResultEntry[];
-    authorizationStatus?: "PENDING" | "AUTHORIZED" | "FLAGGED" | "REJECTED";
+    authorizationStatus?: "PENDING" | "RESULT_ENTERED" | "PENDING_AUTHORIZATION" | "AUTHORIZED" | "FLAGGED" | "REJECTED" | string;
     authorizedBy?: string;
     authorizedAt?: string;
     notes?: string;

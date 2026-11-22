@@ -1,6 +1,13 @@
+const mongoose = require("mongoose");
 const PatientRegistration = require("../models/PatientRegistration");
 const Counter = require("../models/Counter");
 const Sample = require("../models/Sample");
+const SampleInputConfig = require("../models/SampleInputConfig");
+const SampleCalculation = require("../models/SampleCalculation");
+const {
+  evaluateFormulaChain,
+  validateFormulaChain,
+} = require("../utils/formulaParser");
 const {
   consumeInventoryForRegistration,
 } = require("../services/inventoryConsumptionService");
@@ -332,6 +339,13 @@ exports.updateRegistrationAuthorization = async (req, res) => {
       mobileNumber,
       address,
       referredBy,
+      tests,
+      subtotal,
+      discount,
+      discountType,
+      totalAmount,
+      paidAmount,
+      paymentStatus,
     } = req.body;
 
     const now = new Date();
@@ -356,8 +370,81 @@ exports.updateRegistrationAuthorization = async (req, res) => {
     if (address !== undefined) updateData.address = address;
     if (referredBy !== undefined) updateData.referredBy = referredBy;
 
+    if (Array.isArray(tests)) updateData.tests = tests;
+    if (subtotal !== undefined) updateData.subtotal = Number(subtotal);
+    if (discount !== undefined) updateData.discount = Number(discount);
+    if (discountType !== undefined) updateData.discountType = discountType;
+    if (totalAmount !== undefined) updateData.totalAmount = Number(totalAmount);
+    if (paidAmount !== undefined) updateData.paidAmount = Number(paidAmount);
+    if (paymentStatus !== undefined) updateData.paymentStatus = paymentStatus;
+
     if (Array.isArray(testResults)) {
-      updateData.testResults = testResults;
+      // Recalculate and enrich tests that have formulas on backend
+      const processedResults = [];
+
+      for (const item of testResults) {
+        const testId = item.testId ? String(item.testId) : null;
+        let finalItem = { ...item };
+
+        if (testId && mongoose.Types.ObjectId.isValid(testId)) {
+          const calcConfig = await SampleCalculation.findOne({ sampleId: testId }).lean();
+          const inputConfig = await SampleInputConfig.findOne({ sampleId: testId }).lean();
+
+          if (calcConfig && Array.isArray(calcConfig.formulas) && calcConfig.formulas.length > 0) {
+            const inputKeys = inputConfig && Array.isArray(inputConfig.parameters) && inputConfig.parameters.length > 0
+              ? inputConfig.parameters.map(p => p.key)
+              : ["result"];
+
+            const inputVals = item.inputValues || {};
+
+            // Always recalculate on backend using pure formula engine
+            const valCheck = validateFormulaChain(calcConfig.formulas, inputKeys);
+            if (valCheck.isValid) {
+              const evalRes = evaluateFormulaChain(calcConfig.formulas, inputVals, valCheck.executionOrder);
+
+              const calculatedValues = {};
+              const calculatedOutputs = [];
+
+              for (const key of evalRes.executionOrder) {
+                const out = evalRes.outputs[key];
+                if (out) {
+                  calculatedValues[key] = out.value;
+                  calculatedOutputs.push({
+                    key,
+                    name: out.name,
+                    value: out.value,
+                    unit: out.unit || "",
+                    error: out.error || null,
+                  });
+                }
+              }
+
+              finalItem.calculatedValues = calculatedValues;
+              finalItem.calculatedOutputs = calculatedOutputs;
+              finalItem.inputConfigVersion = inputConfig?.inputCount || 1;
+              finalItem.formulaConfigVersion = calcConfig?.formulas?.length || 1;
+              finalItem.configSnapshot = {
+                parameters: inputConfig?.parameters || [],
+                formulas: calcConfig?.formulas || []
+              };
+
+              // If resultValue is not manually provided or empty, create a clean summary for reports
+              if (!finalItem.resultValue || String(finalItem.resultValue).trim() === "") {
+                const summaryParts = calculatedOutputs
+                  .filter(co => co.value !== null && co.value !== undefined && !co.error)
+                  .map(co => `${co.name}: ${co.value}${co.unit && co.unit !== '-' ? ' ' + co.unit : ''}`);
+                if (summaryParts.length > 0) {
+                  finalItem.resultValue = summaryParts.join(" | ");
+                }
+              }
+            }
+          }
+        }
+
+        processedResults.push(finalItem);
+      }
+
+      updateData.testResults = processedResults;
     }
 
     const registration = await PatientRegistration.findByIdAndUpdate(
@@ -379,6 +466,150 @@ exports.updateRegistrationAuthorization = async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// @desc    Dynamically calculate formula outputs for a test within a patient registration
+// @route   POST /api/admin/registrations/:id/tests/:testId/calculate
+// @access  Private (Staff: Admin, Examiner)
+exports.calculateTestFormulas = async (req, res) => {
+  try {
+    const { id: registrationId, testId } = req.params;
+    const { inputValues } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(registrationId) || !mongoose.Types.ObjectId.isValid(testId)) {
+      return res.status(400).json({ success: false, message: "Invalid registration ID or test ID" });
+    }
+
+    const registration = await PatientRegistration.findById(registrationId).lean();
+    if (!registration) {
+      return res.status(404).json({ success: false, message: "Patient registration not found" });
+    }
+
+    // Verify test belongs to this registration OR is a valid sample in the lab system
+    const belongsToTests = Array.isArray(registration.tests) && registration.tests.some(t => String(t._id || t) === String(testId));
+    const belongsToResults = Array.isArray(registration.testResults) && registration.testResults.some(tr => String(tr.testId || tr._id) === String(testId));
+    if (!belongsToTests && !belongsToResults) {
+      const sampleExists = await Sample.exists({ _id: testId });
+      if (!sampleExists) {
+        return res.status(400).json({ success: false, message: "Selected test does not belong to this patient registration" });
+      }
+    }
+
+    const inputConfig = await SampleInputConfig.findOne({ sampleId: testId }).lean();
+    const calcConfig = await SampleCalculation.findOne({ sampleId: testId }).lean();
+
+    if (!calcConfig || !Array.isArray(calcConfig.formulas) || calcConfig.formulas.length === 0) {
+      return res.status(200).json({
+        success: true,
+        hasFormulas: false,
+        calculatedValues: {},
+        calculatedOutputs: [],
+        executionOrder: [],
+      });
+    }
+
+    const inputKeys = inputConfig && Array.isArray(inputConfig.parameters) && inputConfig.parameters.length > 0
+      ? inputConfig.parameters.map(p => p.key)
+      : ["result"];
+
+    const valResult = validateFormulaChain(calcConfig.formulas, inputKeys);
+    if (!valResult.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: `Formula configuration error: ${valResult.error}`
+      });
+    }
+
+    const evalResult = evaluateFormulaChain(calcConfig.formulas, inputValues || {}, valResult.executionOrder);
+
+    const calculatedValues = {};
+    const calculatedOutputs = [];
+
+    for (const key of evalResult.executionOrder) {
+      const out = evalResult.outputs[key];
+      if (out) {
+        calculatedValues[key] = out.value;
+        calculatedOutputs.push({
+          key,
+          name: out.name,
+          value: out.value,
+          unit: out.unit || "",
+          error: out.error || null,
+        });
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      hasFormulas: true,
+      calculatedValues,
+      calculatedOutputs,
+      executionOrder: evalResult.executionOrder,
+    });
+  } catch (err) {
+    console.error("Error calculating test formulas:", err);
+    return res.status(500).json({ success: false, message: err.message || "Failed to calculate formulas" });
+  }
+};
+
+// @desc    Get all input configurations and formula configurations for all tests in a registration
+// @route   GET /api/admin/registrations/:id/tests-config
+// @access  Private (Staff: Admin, Examiner, Pathologist)
+exports.getRegistrationTestsConfig = async (req, res) => {
+  try {
+    const { id: registrationId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(registrationId)) {
+      return res.status(400).json({ success: false, message: "Invalid registration ID" });
+    }
+
+    const registration = await PatientRegistration.findById(registrationId).lean();
+    if (!registration) {
+      return res.status(404).json({ success: false, message: "Registration not found" });
+    }
+
+    // Collect all testIds
+    const testIds = new Set();
+    if (Array.isArray(registration.tests)) {
+      registration.tests.forEach(t => {
+        const tid = String(t._id || t);
+        if (mongoose.Types.ObjectId.isValid(tid)) testIds.add(tid);
+      });
+    }
+    if (Array.isArray(registration.testResults)) {
+      registration.testResults.forEach(tr => {
+        const tid = tr.testId ? String(tr.testId) : null;
+        if (tid && mongoose.Types.ObjectId.isValid(tid)) testIds.add(tid);
+      });
+    }
+
+    const testIdList = Array.from(testIds);
+
+    const [inputConfigs, calcConfigs] = await Promise.all([
+      SampleInputConfig.find({ sampleId: { $in: testIdList } }).lean(),
+      SampleCalculation.find({ sampleId: { $in: testIdList } }).lean(),
+    ]);
+
+    const configsByTestId = {};
+    for (const tid of testIdList) {
+      const inConfig = inputConfigs.find(c => String(c.sampleId) === tid);
+      const cConfig = calcConfigs.find(c => String(c.sampleId) === tid);
+
+      configsByTestId[tid] = {
+        inputConfig: inConfig || null,
+        calculationConfig: cConfig || null,
+        hasDynamicInputs: Boolean(inConfig && Array.isArray(inConfig.parameters) && inConfig.parameters.length > 1),
+        hasFormulas: Boolean(cConfig && Array.isArray(cConfig.formulas) && cConfig.formulas.length > 0),
+      };
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: configsByTestId,
+    });
+  } catch (err) {
+    console.error("Error fetching registration tests config:", err);
+    return res.status(500).json({ success: false, message: err.message || "Failed to load test configurations" });
   }
 };
 

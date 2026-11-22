@@ -453,12 +453,18 @@ const Sidebar: React.FC = () => {
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto px-3 py-6 no-scrollbar">
         {menuItems.map((group, gIdx) => {
-          const userRole = isMounted ? currentAdmin?.role || "" : "";
+          const userRoles: string[] = isMounted
+            ? (Array.isArray(currentAdmin?.roles) && currentAdmin.roles.length > 0
+                ? currentAdmin.roles
+                : [currentAdmin?.role || ""])
+            : [];
+          const isUserAdmin = userRoles.includes("admin") || !currentAdmin?.role;
           const filteredItems = group.items.filter((item) => {
+            if (isUserAdmin) return true;
             if (item.roles) {
-              return item.roles.includes(userRole);
+              return item.roles.some((r: string) => userRoles.includes(r));
             }
-            return userRole === "admin";
+            return false;
           });
 
           if (filteredItems.length === 0) return null;
@@ -613,7 +619,7 @@ const Sidebar: React.FC = () => {
             </div>
           )}
         </div>
-        {(currentAdmin?.role === "admin" || !currentAdmin?.role) && (
+        {((Array.isArray(currentAdmin?.roles) ? currentAdmin.roles.includes("admin") : currentAdmin?.role === "admin") || !currentAdmin?.role) && (
           <button
             onClick={() => {
               setIsModalOpen(true);

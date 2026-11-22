@@ -110,11 +110,35 @@ const StaffManagement: React.FC = () => {
         }
     };
 
-    const filteredStaff = staffList.filter(staff => 
-        staff.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        staff.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (staff.role || "").toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    const filteredStaff = staffList.filter(staff => {
+        const query = searchTerm.toLowerCase();
+        const matchesName = staff.name.toLowerCase().includes(query);
+        const matchesEmail = staff.email.toLowerCase().includes(query);
+        const roles = Array.isArray(staff.roles) && staff.roles.length > 0
+            ? staff.roles
+            : [staff.role || ""];
+        const matchesRole = roles.some(r => r.toLowerCase().includes(query));
+        return matchesName || matchesEmail || matchesRole;
+    });
+
+    const getRoleBadgeClass = (role: string) => {
+        switch (role) {
+            case "admin":
+                return "bg-purple-50 text-purple-700 border-purple-200";
+            case "registration":
+                return "bg-cyan-50 text-cyan-700 border-cyan-200";
+            case "examiner":
+                return "bg-indigo-50 text-indigo-700 border-indigo-200";
+            case "authorization":
+                return "bg-amber-50 text-amber-700 border-amber-200";
+            case "inventory":
+                return "bg-emerald-50 text-emerald-700 border-emerald-200";
+            case "finance":
+                return "bg-blue-50 text-blue-700 border-blue-200";
+            default:
+                return "bg-slate-50 text-slate-700 border-slate-200";
+        }
+    };
 
     const columns = [
         { 
@@ -151,22 +175,27 @@ const StaffManagement: React.FC = () => {
             )
         },
         {
-            header: "Role / Permissions",
+            header: "Assigned Roles & Access",
             accessor: "role" as const,
             render: (row: Staff) => {
-                const role = row.role || "admin";
+                const roles = Array.isArray(row.roles) && row.roles.length > 0
+                    ? row.roles
+                    : [row.role || "admin"];
                 return (
-                    <span className={cn(
-                        "inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider rounded border w-fit",
-                        role === "admin" && "bg-purple-50 text-purple-700 border-purple-100",
-                        role === "registration" && "bg-cyan-50 text-cyan-700 border-cyan-100",
-                        role === "examiner" && "bg-indigo-50 text-indigo-700 border-indigo-100",
-                        role === "authorization" && "bg-amber-50 text-amber-700 border-amber-100",
-                        role === "inventory" && "bg-emerald-50 text-emerald-700 border-emerald-100"
-                    )}>
-                        <ShieldCheck className="w-3 h-3" />
-                        {role}
-                    </span>
+                    <div className="flex flex-wrap gap-1 max-w-xs">
+                        {roles.map((r, idx) => (
+                            <span
+                                key={idx}
+                                className={cn(
+                                    "inline-flex items-center gap-1 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider rounded border",
+                                    getRoleBadgeClass(r)
+                                )}
+                            >
+                                <ShieldCheck className="w-2.5 h-2.5" />
+                                {r}
+                            </span>
+                        ))}
+                    </div>
                 );
             }
         },

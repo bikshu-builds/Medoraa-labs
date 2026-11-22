@@ -27,16 +27,21 @@ const commonAuth = (allowedRoles = []) => {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
       req.user = decoded;
 
-      // 3. Security Principle: admin always has full access
-      if (req.user.role === "admin") {
+      // Extract all assigned user roles (supporting both multi-role array and legacy role string)
+      const userRoles = Array.isArray(req.user.roles) && req.user.roles.length > 0
+        ? req.user.roles
+        : [req.user.role || ""];
+
+      // 3. Security Principle: admin always has full access to all resources
+      if (userRoles.includes("admin")) {
         return next();
       }
 
-      // 4. Role Guard: If allowedRoles is specified, verify user has permission
-      if (allowedRoles.length > 0 && !allowedRoles.includes(req.user.role)) {
+      // 4. Role Guard: If allowedRoles is specified, verify user has at least one permitted role
+      if (allowedRoles.length > 0 && !allowedRoles.some(r => userRoles.includes(r))) {
         return res.status(403).json({
           success: false,
-          message: `Access denied: Role '${req.user.role}' is not authorized to access this resource`
+          message: `Access denied: Role(s) [${userRoles.join(", ")}] not authorized to access this resource`
         });
       }
 

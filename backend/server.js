@@ -12,10 +12,14 @@ app.use(express.urlencoded({ limit: "50mb", extended: true }));
 const adminRoutes = require("./routes/admin");
 const inventoryRoutes = require("./routes/inventory");
 const financeRoutes = require("./routes/finance");
+const sampleInputsRoutes = require("./routes/sampleInputs");
+const sampleCalculationsRoutes = require("./routes/sampleCalculations");
 
 app.use("/api/admin", adminRoutes);
 app.use("/api/admin/inventory", inventoryRoutes);
 app.use("/api/admin/finance", financeRoutes);
+app.use("/api/sample-inputs", sampleInputsRoutes);
+app.use("/api/sample-calculations", sampleCalculationsRoutes);
 
 app.get("/", (req, res) => {
   res.send("Health route is working bro");

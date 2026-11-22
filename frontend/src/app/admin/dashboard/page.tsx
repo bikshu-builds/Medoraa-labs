@@ -194,19 +194,30 @@ const Dashboard: React.FC = () => {
             if (storedUser) {
                 try {
                     const user = JSON.parse(storedUser);
-                    const role = user.role || "admin";
+                    const userRoles: string[] = Array.isArray(user.roles) && user.roles.length > 0
+                        ? user.roles
+                        : [user.role || "admin"];
                     setUserName(user.name || "Administrator");
-                    setUserRole(role);
+                    setUserRole(userRoles[0]);
 
-                    if (role === "authorization") {
-                        window.location.replace("/authorization");
-                        return;
-                    } else if (role === "examiner") {
-                        window.location.replace("/examiner");
-                        return;
-                    } else if (role === "registration") {
-                        window.location.replace("/registration");
-                        return;
+                    // If user does not have admin privileges, redirect to their first accessible dashboard
+                    if (!userRoles.includes("admin")) {
+                        if (userRoles.includes("registration")) {
+                            window.location.replace("/registration");
+                            return;
+                        } else if (userRoles.includes("examiner")) {
+                            window.location.replace("/examiner");
+                            return;
+                        } else if (userRoles.includes("authorization")) {
+                            window.location.replace("/authorization");
+                            return;
+                        } else if (userRoles.includes("inventory")) {
+                            window.location.replace("/admin/inventory");
+                            return;
+                        } else if (userRoles.includes("finance")) {
+                            window.location.replace("/admin/finance");
+                            return;
+                        }
                     }
                 } catch (e) {
                     console.error(e);

@@ -18,6 +18,8 @@ const {
     updateRegistrationPayment,
     updateRegistrationAuthorization,
     transferRegistrationSample,
+    calculateTestFormulas,
+    getRegistrationTestsConfig,
     downloadReportPDF,
     downloadTransferLabelPDF,
     downloadReceiptPDF,
@@ -75,6 +77,8 @@ router.delete("/registrations/:id", deleteRegistration);
 router.put("/registrations/:id/tests", updateRegistrationTests);
 router.put("/registrations/:id/payment", updateRegistrationPayment);
 router.put("/registrations/:id/authorization", updateRegistrationAuthorization);
+router.post("/registrations/:id/tests/:testId/calculate", calculateTestFormulas);
+router.get("/registrations/:id/tests-config", getRegistrationTestsConfig);
 router.put("/registrations/:id/transfer-sample", transferRegistrationSample);
 
 // Samples Directory Routes

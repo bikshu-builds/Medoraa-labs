@@ -42,6 +42,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Trash2,
+  Tag,
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { printPdfDirect } from "@/lib/pdfPrinter";
@@ -51,6 +52,7 @@ import * as XLSX from "xlsx";
 import PathologyReportModal from "../components/PathologyReportModal";
 import SampleTransferModal from "../components/SampleTransferModal";
 import UpdateDueModal from "../components/UpdateDueModal";
+import TestPriceListModal from "../components/TestPriceListModal";
 
 interface BarcodeProps {
   value: string;
@@ -677,6 +679,8 @@ const PatientRegistrationForm: React.FC = () => {
 
   // Test selection states
   const [showTestSelection, setShowTestSelection] = useState(false);
+  const [showContainerModal, setShowContainerModal] = useState(false);
+  const [isPriceListModalOpen, setIsPriceListModalOpen] = useState(false);
   const [availableSamples, setAvailableSamples] = useState<any[]>([]);
   const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
   const [isLoadingSamples, setIsLoadingSamples] = useState(false);
@@ -877,6 +881,7 @@ const PatientRegistrationForm: React.FC = () => {
       const data = await res.json();
       if (data.success) {
         setSavedRecord(data.data);
+        setShowContainerModal(false);
         setShowTestSelection(false);
         setShowReceipt(true);
 
@@ -1977,6 +1982,46 @@ const PatientRegistrationForm: React.FC = () => {
     }
   };
 
+  // Unique containers for the selected tests (strictly deduplicated)
+  const uniqueContainersList = React.useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        name: string;
+        badge: { text: string; bgColor: string; textColor: string };
+        tests: string[];
+      }
+    >();
+
+    availableSamples
+      .filter((s) => selectedTestIds.includes(s._id))
+      .forEach((s) => {
+        const raw = (s.container || s.Container || "").trim();
+        const cleanName =
+          !raw || raw === "-" || raw.toLowerCase() === "none"
+            ? "General Container"
+            : raw;
+        const normKey = cleanName.toLowerCase().replace(/\s+/g, " ");
+        const badge = getContainerBadgeInfo(s, availableSamples);
+
+        if (!map.has(normKey)) {
+          map.set(normKey, {
+            name: cleanName,
+            badge,
+            tests: [s.testName || s.name || "Test"],
+          });
+        } else {
+          const item = map.get(normKey)!;
+          const tName = s.testName || s.name || "Test";
+          if (!item.tests.includes(tName)) {
+            item.tests.push(tName);
+          }
+        }
+      });
+
+    return Array.from(map.values());
+  }, [availableSamples, selectedTestIds]);
+
   return (
     <div className="font-sans pb-6 dark:text-slate-100">
       {showTestSelection && savedRecord ? (
@@ -1994,17 +2039,28 @@ const PatientRegistrationForm: React.FC = () => {
                   {savedRecord.referredBy}
                 </p>
               </div>
-              <button
-                onClick={() => {
-                  populateFormFromRecord(savedRecord);
-                  setShowTestSelection(false);
-                  setShowForm(true);
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-xl transition-colors text-slate-655 dark:text-slate-355 cursor-pointer text-xs font-bold shadow-sm"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back to Form
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPriceListModalOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 hover:bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 rounded-xl transition-all text-xs font-bold shadow-xs cursor-pointer active:scale-95"
+                  title="View complete test price list & catalog"
+                >
+                  <Tag className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Price Catalog</span>
+                </button>
+                <button
+                  onClick={() => {
+                    populateFormFromRecord(savedRecord);
+                    setShowTestSelection(false);
+                    setShowForm(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 dark:border-slate-800 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-xl transition-colors text-slate-655 dark:text-slate-355 cursor-pointer text-xs font-bold shadow-sm"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back to Form
+                </button>
+              </div>
             </div>
 
             {/* Content Area */}
@@ -2571,7 +2627,8 @@ const PatientRegistrationForm: React.FC = () => {
                 Skip & Print Receipt
               </button>
               <button
-                onClick={handleSaveTests}
+                type="button"
+                onClick={() => setShowContainerModal(true)}
                 disabled={selectedTestIds.length === 0 || isSavingTests}
                 className={cn(
                   "px-6 py-2 font-bold rounded-xl text-xs transition-all active:scale-95 flex items-center gap-1.5 border shadow-md",
@@ -2593,6 +2650,127 @@ const PatientRegistrationForm: React.FC = () => {
                 )}
               </button>
             </div>
+
+            {/* Required Collection Containers Modal (strictly deduplicated) */}
+            {showContainerModal && (
+              <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-in fade-in duration-200">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[88vh] animate-in zoom-in-95 duration-200">
+                  {/* Modal Header */}
+                  <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-800/40">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold shadow-xs">
+                        <FlaskConical className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-black text-slate-900 dark:text-white tracking-tight">
+                          Required Sample Containers
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
+                          {savedRecord?.patientName ? `${savedRecord.patientName} • ` : ""}
+                          {selectedTestIds.length} test{selectedTestIds.length > 1 ? "s" : ""} selected
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowContainerModal(false)}
+                      className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      title="Close"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  {/* Modal Body */}
+                  <div className="p-5 overflow-y-auto space-y-3.5 flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Specimen Containers to Collect
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900">
+                        {uniqueContainersList.length} Unique Container{uniqueContainersList.length > 1 ? "s" : ""}
+                      </span>
+                    </div>
+
+                    {uniqueContainersList.length === 0 ? (
+                      <div className="p-8 text-center text-slate-400 text-xs font-bold bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-100 dark:border-slate-800">
+                        No specific containers specified for the selected tests.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {uniqueContainersList.map((item, idx) => (
+                          <div
+                            key={idx}
+                            className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 hover:border-slate-300 dark:hover:border-slate-700 transition-all shadow-xs flex items-start gap-3.5"
+                          >
+                            <div
+                              className="w-10 h-10 rounded-xl flex items-center justify-center font-mono font-black text-xs shrink-0 shadow-xs"
+                              style={{
+                                backgroundColor: item.badge.bgColor,
+                                color: item.badge.textColor,
+                              }}
+                            >
+                              <FlaskConical className="w-5 h-5" />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <h4 className="text-sm font-black text-slate-900 dark:text-white truncate">
+                                  {item.name}
+                                </h4>
+                                <span
+                                  className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider shrink-0"
+                                  style={{
+                                    backgroundColor: item.badge.bgColor,
+                                    color: item.badge.textColor,
+                                  }}
+                                >
+                                  {item.badge.text}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold mt-1.5 leading-relaxed">
+                                Tests ({item.tests.length}):{" "}
+                                <span className="text-slate-700 dark:text-slate-200 font-bold">
+                                  {item.tests.join(", ")}
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Modal Footer */}
+                  <div className="p-4 bg-slate-50 dark:bg-slate-900/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowContainerModal(false)}
+                      className="px-4 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer"
+                    >
+                      Back to Tests
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveTests}
+                      disabled={isSavingTests}
+                      className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-extrabold rounded-xl text-xs transition-all active:scale-95 flex items-center gap-2 shadow-md cursor-pointer disabled:opacity-50"
+                    >
+                      {isSavingTests ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Saving...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Printer className="w-4 h-4" />
+                          <span>Confirm &amp; Proceed to Receipt</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       ) : !showForm ? (
@@ -2614,6 +2792,18 @@ const PatientRegistrationForm: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  if (availableSamples.length === 0) fetchSamples();
+                  setIsPriceListModalOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-2 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold rounded-lg text-xs transition-all active:scale-95 cursor-pointer shadow-sm"
+                title="View all diagnostic tests and their prices"
+              >
+                <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Test Price List</span>
+              </button>
               {userRole === "admin" && (
                 <button
                   onClick={handleExportRegistrations}
@@ -3774,6 +3964,18 @@ const PatientRegistrationForm: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (availableSamples.length === 0) fetchSamples();
+                  setIsPriceListModalOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-2 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 hover:bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 font-bold rounded-lg text-xs transition-all active:scale-95 shadow-sm cursor-pointer"
+                title="View all diagnostic tests and their prices"
+              >
+                <Tag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Test Price Catalog</span>
+              </button>
               <button
                 onClick={() => {
                   setShowForm(false);
@@ -5498,6 +5700,17 @@ const PatientRegistrationForm: React.FC = () => {
         record={reportModalRecord}
         isOpen={isReportModalOpen}
         onClose={() => setIsReportModalOpen(false)}
+      />
+
+      {/* Lab Tests & Prices Catalog Modal */}
+      <TestPriceListModal
+        isOpen={isPriceListModalOpen}
+        onClose={() => setIsPriceListModalOpen(false)}
+        samples={availableSamples}
+        isLoading={isLoadingSamples}
+        onRefresh={fetchSamples}
+        onSelectTest={showTestSelection ? toggleTestSelection : undefined}
+        selectedTestIds={selectedTestIds}
       />
     </div>
   );

@@ -14,9 +14,11 @@ import {
     Database,
     RefreshCw,
     AlertCircle,
-    CheckCircle2
+    CheckCircle2,
+    SlidersHorizontal
 } from "lucide-react";
 import * as XLSX from "xlsx";
+import ManageInputFieldsModal from "@/app/admin/components/ManageInputFieldsModal";
 
 interface SampleItem {
     _id: string;
@@ -45,6 +47,7 @@ export default function SamplesDirectoryPage() {
     const [loading, setLoading] = useState(true);
     const [actionLoading, setActionLoading] = useState(false);
     const [isFormOpen, setIsFormOpen] = useState(false);
+    const [isManageInputsOpen, setIsManageInputsOpen] = useState(false);
     const [editingSample, setEditingSample] = useState<SampleItem | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -920,6 +923,13 @@ export default function SamplesDirectoryPage() {
                     {userRole === "admin" && (
                         <>
                             <button
+                                onClick={() => setIsManageInputsOpen(true)}
+                                className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm shadow-blue-600/20"
+                            >
+                                <SlidersHorizontal className="w-3.5 h-3.5" />
+                                Manage Input Fields
+                            </button>
+                            <button
                                 onClick={handleDownloadTemplate}
                                 className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold rounded-xl text-xs text-slate-650 dark:text-slate-350 transition-all active:scale-95 cursor-pointer shadow-sm"
                             >
@@ -1282,6 +1292,12 @@ export default function SamplesDirectoryPage() {
                     </div>
                 </div>
             )}
+
+            {/* Manage Input Fields Modal */}
+            <ManageInputFieldsModal
+                isOpen={isManageInputsOpen}
+                onClose={() => setIsManageInputsOpen(false)}
+            />
         </div>
     );
 }

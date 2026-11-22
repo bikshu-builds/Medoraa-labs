@@ -16,8 +16,13 @@ exports.login = async (req, res) => {
             return res.status(401).json({ success: false, message: "Invalid email or password" });
         }
 
+        const userRoles = Array.isArray(admin.roles) && admin.roles.length > 0
+            ? admin.roles
+            : [admin.role || "admin"];
+        const primaryRole = userRoles[0] || admin.role || "admin";
+
         const token = jwt.sign(
-            { id: admin._id, role: admin.role || "admin" },
+            { id: admin._id, role: primaryRole, roles: userRoles },
             process.env.JWT_SECRET,
             { expiresIn: "7d" }
         );
@@ -29,7 +34,13 @@ exports.login = async (req, res) => {
             success: true,
             message: "Login successful",
             token,
-            admin: { id: admin._id, name: admin.name, email: admin.email, role: admin.role || "admin" }
+            admin: {
+                id: admin._id,
+                name: admin.name,
+                email: admin.email,
+                role: primaryRole,
+                roles: userRoles
+            }
         });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
@@ -415,19 +426,25 @@ exports.deleteHospital = async (req, res) => {
 
 exports.addAdmin = async (req, res) => {
     try {
-        const { name, email, mobileNumber, password, role, status } = req.body;
+        const { name, email, mobileNumber, password, role, roles, status } = req.body;
 
         const existingAdmin = await Admin.findOne({ email });
         if (existingAdmin) {
             return res.status(400).json({ success: false, message: "Staff/Admin with this email already exists" });
         }
 
+        const assignedRoles = Array.isArray(roles) && roles.length > 0
+            ? roles
+            : (role ? [role] : ["admin"]);
+        const primaryRole = assignedRoles[0] || "admin";
+
         const admin = await Admin.create({
             name,
             email,
             mobileNumber,
             password,
-            role: role || "admin",
+            role: primaryRole,
+            roles: assignedRoles,
             status: status || "active"
         });
 
@@ -439,6 +456,7 @@ exports.addAdmin = async (req, res) => {
                 email: admin.email,
                 mobileNumber: admin.mobileNumber,
                 role: admin.role,
+                roles: admin.roles,
                 status: admin.status
             }
         });
@@ -458,7 +476,7 @@ exports.getAdmins = async (req, res) => {
 
 exports.updateAdmin = async (req, res) => {
     try {
-        const { name, email, mobileNumber, password, role, status } = req.body;
+        const { name, email, mobileNumber, password, role, roles, status } = req.body;
         const admin = await Admin.findById(req.params.id);
         if (!admin) {
             return res.status(404).json({ success: false, message: "Staff/Admin not found" });
@@ -467,7 +485,13 @@ exports.updateAdmin = async (req, res) => {
         if (email) admin.email = email;
         if (mobileNumber !== undefined) admin.mobileNumber = mobileNumber;
         if (password) admin.password = password;
-        if (role) admin.role = role;
+        if (Array.isArray(roles) && roles.length > 0) {
+            admin.roles = roles;
+            admin.role = roles[0];
+        } else if (role) {
+            admin.role = role;
+            admin.roles = [role];
+        }
         if (status) admin.status = status;
 
         await admin.save();

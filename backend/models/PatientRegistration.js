@@ -199,6 +199,30 @@ const patientRegistrationSchema = new mongoose.Schema(
           enum: ["Normal", "Abnormal", "Critical", ""],
           default: "Normal",
         },
+        // Dynamic Input Fields & Formulas Extension:
+        inputValues: {
+          type: mongoose.Schema.Types.Mixed,
+          default: {},
+        },
+        calculatedValues: {
+          type: mongoose.Schema.Types.Mixed,
+          default: {},
+        },
+        calculatedOutputs: [
+          {
+            key: { type: String, trim: true },
+            name: { type: String, trim: true },
+            value: { type: mongoose.Schema.Types.Mixed },
+            unit: { type: String, trim: true, default: "" },
+            error: { type: String, trim: true, default: null },
+          },
+        ],
+        inputConfigVersion: { type: Number, default: 1 },
+        formulaConfigVersion: { type: Number, default: 1 },
+        configSnapshot: {
+          type: mongoose.Schema.Types.Mixed,
+          default: null,
+        },
       },
     ],
     authorizationStatus: {

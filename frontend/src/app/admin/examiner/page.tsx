@@ -29,11 +29,27 @@ import {
     Send,
     Pencil,
     MapPin,
-    Download
+    Download,
+    Calculator,
+    Sparkles,
+    SlidersHorizontal,
+    Info,
+    ChevronDown,
+    ChevronUp,
+    Plus,
+    Trash2
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import PathologyReportModal from "../components/PathologyReportModal";
+
+interface CalculatedOutputItem {
+    key: string;
+    name: string;
+    value: any;
+    unit: string;
+    error?: string | null;
+}
 
 interface TestResultEntry {
     testId?: string;
@@ -43,6 +59,38 @@ interface TestResultEntry {
     referenceRange: string;
     flag: "Normal" | "Abnormal" | "Critical" | "";
     notes?: string;
+    inputValues?: Record<string, string>;
+    calculatedValues?: Record<string, any>;
+    calculatedOutputs?: CalculatedOutputItem[];
+    inputConfigVersion?: number;
+    formulaConfigVersion?: number;
+    patientPrice?: number;
+    category?: string;
+}
+
+interface ParameterDef {
+    key: string;
+    name: string;
+    unit: string;
+}
+
+interface FormulaDef {
+    outputKey: string;
+    outputName: string;
+    unit: string;
+    expression: string;
+}
+
+interface TestConfigItem {
+    inputConfig: {
+        parameters: ParameterDef[];
+        inputCount?: number;
+    } | null;
+    calculationConfig: {
+        formulas: FormulaDef[];
+    } | null;
+    hasDynamicInputs: boolean;
+    hasFormulas: boolean;
 }
 
 interface PatientTestRecord {
@@ -59,11 +107,32 @@ interface PatientTestRecord {
     sampleReceived?: any;
     tests?: any[];
     testResults?: TestResultEntry[];
-    authorizationStatus?: "PENDING" | "AUTHORIZED" | "FLAGGED" | "REJECTED";
+    authorizationStatus?: "PENDING" | "RESULT_ENTERED" | "PENDING_AUTHORIZATION" | "AUTHORIZED" | "FLAGGED" | "REJECTED";
     authorizedBy?: string;
     authorizedAt?: string;
     notes?: string;
+    subtotal?: number;
+    discount?: number;
+    discountType?: "fixed" | "percentage";
+    totalAmount?: number;
+    paidAmount?: number;
+    paymentStatus?: "PAID" | "PENDING" | "PARTIAL";
 }
+
+const parsePrice = (price: any): number => {
+    if (typeof price === "number") return price;
+    if (!price || price === "-") return 0;
+    const num = parseFloat(String(price).replace(/[^0-9.]/g, ""));
+    return isNaN(num) ? 0 : num;
+};
+
+// Safe helper to extract the actual test name from a Sample object
+// Note: In the database/catalog schema, the field is `testName` (with fallbacks to sampleName/name)
+const getSampleTestName = (s: any): string => {
+    if (!s) return "";
+    if (typeof s === "string") return s.trim();
+    return (s.testName || s.sampleName || s.name || s.sampleTestName || s.title || "").trim();
+};
 
 export default function ExaminerDashboard() {
     const [user, setUser] = useState<{ name: string; email: string; role: string } | null>(null);
@@ -82,6 +151,26 @@ export default function ExaminerDashboard() {
     // Official Pathology Report Modal State
     const [reportModalRecord, setReportModalRecord] = useState<PatientTestRecord | null>(null);
     const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+
+    // Dynamic Test Configurations & Calculations State
+    const [testConfigs, setTestConfigs] = useState<Record<string, TestConfigItem>>({});
+    const [calculatingTests, setCalculatingTests] = useState<Record<string, boolean>>({});
+    const [calculationErrors, setCalculationErrors] = useState<Record<string, string | null>>({});
+
+    // Accordion State: only one test open at a time; hidden by default (null)
+    const [expandedTestIndex, setExpandedTestIndex] = useState<number | null>(null);
+
+    // Available Lab Samples for Autocomplete & Search
+    const [availableSamples, setAvailableSamples] = useState<any[]>([]);
+    const [activeSearchIndex, setActiveSearchIndex] = useState<number | null>(null);
+
+    // Financial / Due Balance State
+    const [billingSubtotal, setBillingSubtotal] = useState<number>(0);
+    const [billingDiscount, setBillingDiscount] = useState<number>(0);
+    const [billingDiscountType, setBillingDiscountType] = useState<"fixed" | "percentage">("fixed");
+    const [billingTotalAmount, setBillingTotalAmount] = useState<number>(0);
+    const [billingPaidAmount, setBillingPaidAmount] = useState<number>(0);
+    const [billingPaymentStatus, setBillingPaymentStatus] = useState<"PAID" | "PARTIAL" | "PENDING">("PAID");
 
 
     // Initial mock data as fallback
@@ -177,8 +266,62 @@ export default function ExaminerDashboard() {
                 console.error(e);
             }
         }
+        const cached = localStorage.getItem("medoraa_available_samples");
+        if (cached) {
+            try {
+                const parsed = JSON.parse(cached);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    setAvailableSamples(parsed);
+                }
+            } catch {}
+        }
         fetchRegistrations();
+        fetchAvailableSamples();
     }, []);
+
+    const fetchAvailableSamples = async () => {
+        try {
+            const token = localStorage.getItem("adminToken");
+            const res = await fetch(getApiUrl("/api/admin/samples"), {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (data.success && Array.isArray(data.data)) {
+                setAvailableSamples(data.data);
+                try {
+                    localStorage.setItem("medoraa_available_samples", JSON.stringify(data.data));
+                } catch {}
+            }
+        } catch (err) {
+            console.error("Failed to fetch available samples:", err);
+            const cached = localStorage.getItem("medoraa_available_samples");
+            if (cached) {
+                try {
+                    const parsed = JSON.parse(cached);
+                    if (Array.isArray(parsed)) setAvailableSamples(parsed);
+                } catch {}
+            }
+        }
+    };
+
+    // Helper to get sample price
+    const getSamplePrice = (tId: any, tName: any) => {
+        const found = availableSamples.find(s =>
+            (tId && String(s._id) === String(tId)) ||
+            (tName && getSampleTestName(s).toLowerCase().trim() === String(tName).toLowerCase().trim())
+        );
+        if (found) return parsePrice(found.patientPrice);
+        if (selectedRecord && Array.isArray(selectedRecord.tests)) {
+            const foundRec = selectedRecord.tests.find((t: any) =>
+                (typeof t === "object" && tId && String(t._id || t.id) === String(tId)) ||
+                (typeof t === "object" && tName && getSampleTestName(t).toLowerCase().trim() === String(tName).toLowerCase().trim())
+            );
+            if (foundRec && typeof foundRec === "object") {
+                return parsePrice(foundRec.patientPrice);
+            }
+        }
+        return 0;
+    };
 
     // Patient Demographic Editing State
     const [isEditingPatient, setIsEditingPatient] = useState(false);
@@ -192,7 +335,72 @@ export default function ExaminerDashboard() {
         referredBy: ""
     });
 
+    // Financial / Due balance recalculation
+    const recalculateBilling = (
+        newResults: TestResultEntry[],
+        explicitPaid?: number,
+        explicitDisc?: number,
+        explicitDiscType?: "fixed" | "percentage"
+    ) => {
+        const disc = explicitDisc !== undefined ? explicitDisc : billingDiscount;
+        const discType = explicitDiscType !== undefined ? explicitDiscType : billingDiscountType;
+        const paid = explicitPaid !== undefined ? explicitPaid : billingPaidAmount;
 
+        const newSubtotal = newResults.reduce((acc, item) => acc + (item.patientPrice || 0), 0);
+        let discountVal = 0;
+        if (discType === "percentage") {
+            discountVal = (newSubtotal * (disc || 0)) / 100;
+        } else {
+            discountVal = disc || 0;
+        }
+
+        const newTotal = Math.max(0, Math.round((newSubtotal - discountVal) * 100) / 100);
+        const newDue = Math.max(0, Math.round((newTotal - paid) * 100) / 100);
+        let status: "PAID" | "PARTIAL" | "PENDING" = "PAID";
+        if (newDue > 0) {
+            status = paid > 0 ? "PARTIAL" : "PENDING";
+        } else {
+            status = "PAID";
+        }
+
+        setBillingSubtotal(newSubtotal);
+        setBillingDiscount(disc);
+        setBillingDiscountType(discType);
+        setBillingTotalAmount(newTotal);
+        setBillingPaidAmount(paid);
+        setBillingPaymentStatus(status);
+    };
+
+    // Fetch dynamic configurations for an individual sample (used when added or replaced)
+    const fetchConfigForSample = async (sampleId: string) => {
+        if (!sampleId) return;
+        try {
+            const token = localStorage.getItem("adminToken");
+            const headers = { "Authorization": `Bearer ${token}` };
+            const [resInput, resCalc] = await Promise.all([
+                fetch(getApiUrl(`/api/sample-input-configs/${sampleId}`), { headers }).then(r => r.json()).catch(() => null),
+                fetch(getApiUrl(`/api/sample-calculations/${sampleId}`), { headers }).then(r => r.json()).catch(() => null),
+            ]);
+
+            const inputConfig = resInput?.success && resInput?.data ? resInput.data : null;
+            const calcConfig = resCalc?.success && resCalc?.data ? resCalc.data : null;
+
+            const hasDynamicInputs = Boolean(inputConfig && Array.isArray(inputConfig.parameters) && inputConfig.parameters.length > 0);
+            const hasFormulas = Boolean(calcConfig && Array.isArray(calcConfig.formulas) && calcConfig.formulas.length > 0);
+
+            setTestConfigs(prev => ({
+                ...prev,
+                [sampleId]: {
+                    inputConfig,
+                    calculationConfig: calcConfig,
+                    hasDynamicInputs,
+                    hasFormulas
+                }
+            }));
+        } catch (err) {
+            console.error("Error fetching configs for sample:", sampleId, err);
+        }
+    };
 
     useEffect(() => {
         if (selectedRecord) {
@@ -216,49 +424,135 @@ export default function ExaminerDashboard() {
             });
             setIsEditingPatient(false);
 
+            // Reset accordion & search state: all test inputs hidden by default
+            setExpandedTestIndex(null);
+            setActiveSearchIndex(null);
+
+            let initialResults: TestResultEntry[] = [];
+
             if (selectedRecord.testResults && selectedRecord.testResults.length > 0) {
-                const results = [...selectedRecord.testResults];
+                initialResults = selectedRecord.testResults.map((item: any) => {
+                    const tName = item.testName || item.name || "";
+                    const price = parsePrice(item.patientPrice) || getSamplePrice(item.testId, tName);
+                    return {
+                        ...item,
+                        testName: tName,
+                        resultValue: item.resultValue || "",
+                        unit: item.unit || "",
+                        referenceRange: item.referenceRange || "-",
+                        category: item.category || "",
+                        patientPrice: price,
+                        inputValues: item.inputValues || {},
+                        calculatedValues: item.calculatedValues || {},
+                        calculatedOutputs: item.calculatedOutputs || [],
+                    };
+                });
+
                 // Check if any ordered tests from selectedRecord.tests are missing in testResults
                 if (selectedRecord.tests && Array.isArray(selectedRecord.tests)) {
                     selectedRecord.tests.forEach((t: any) => {
-                        const tName = typeof t === "string" ? t : (t.testName || t.name);
+                        const tName = typeof t === "string" ? t : (t.testName || t.sampleName || t.name);
                         const tId = typeof t === "object" ? (t._id || t.id) : t;
-                        const exists = results.some(item =>
+                        const exists = initialResults.some((item: any) =>
                             (tId && item.testId && String(item.testId) === String(tId)) ||
                             (tName && item.testName && item.testName.toLowerCase().trim() === tName.toLowerCase().trim())
                         );
                         if (!exists && tName) {
-                            results.push({
+                            const price = typeof t === "object" ? parsePrice(t.patientPrice) : getSamplePrice(tId, tName);
+                            initialResults.push({
                                 testId: tId,
                                 testName: tName,
                                 resultValue: "",
                                 unit: typeof t === "object" ? (t.units || t.unit || "") : "",
                                 referenceRange: typeof t === "object" ? (t.referenceRange || "-") : "-",
-                                flag: "Normal" as const
+                                category: typeof t === "object" ? (t.category || "") : "",
+                                patientPrice: price,
+                                flag: "Normal" as const,
+                                inputValues: {},
+                                calculatedValues: {},
+                                calculatedOutputs: [],
                             });
                         }
                     });
                 }
-                setEditableResults(results);
             } else if (selectedRecord.tests && selectedRecord.tests.length > 0) {
-                const initial = selectedRecord.tests.map((t: any) => ({
-                    testId: t._id || t,
-                    testName: typeof t === "string" ? t : (t.testName || "Diagnostic Test"),
-                    resultValue: "",
-                    unit: typeof t === "object" ? (t.units || t.unit || "") : "",
-                    referenceRange: typeof t === "object" ? (t.referenceRange || "-") : "-",
-                    flag: "Normal" as const
-                }));
-                setEditableResults(initial);
+                initialResults = selectedRecord.tests.map((t: any) => {
+                    const tName = typeof t === "string" ? t : (t.testName || t.sampleName || "Diagnostic Test");
+                    const tId = typeof t === "object" ? (t._id || t.id) : t;
+                    const price = typeof t === "object" ? parsePrice(t.patientPrice) : getSamplePrice(tId, tName);
+                    return {
+                        testId: tId,
+                        testName: tName,
+                        resultValue: "",
+                        unit: typeof t === "object" ? (t.units || t.unit || "") : "",
+                        referenceRange: typeof t === "object" ? (t.referenceRange || "-") : "-",
+                        category: typeof t === "object" ? (t.category || "") : "",
+                        patientPrice: price,
+                        flag: "Normal" as const,
+                        inputValues: {},
+                        calculatedValues: {},
+                        calculatedOutputs: [],
+                    };
+                });
             } else {
-                setEditableResults([
-                    { testName: "Routine Pathology Parameter", resultValue: "", unit: "", referenceRange: "-", flag: "Normal" }
-                ]);
+                initialResults = [
+                    { testName: "Routine Pathology Parameter", resultValue: "", unit: "", referenceRange: "-", flag: "Normal", inputValues: {}, calculatedValues: {}, calculatedOutputs: [], patientPrice: 0 }
+                ];
             }
+            setEditableResults(initialResults);
+
+            // Initialize billing state from record or calculated from tests
+            const sub = selectedRecord.subtotal !== undefined && selectedRecord.subtotal > 0
+                ? Number(selectedRecord.subtotal)
+                : initialResults.reduce((acc, r) => acc + (r.patientPrice || 0), 0);
+            const disc = selectedRecord.discount !== undefined ? Number(selectedRecord.discount) : 0;
+            const discType = selectedRecord.discountType || "fixed";
+            let calcTotal = sub;
+            if (selectedRecord.totalAmount !== undefined && selectedRecord.totalAmount > 0) {
+                calcTotal = Number(selectedRecord.totalAmount);
+            } else {
+                const discAmount = discType === "percentage" ? (sub * disc) / 100 : disc;
+                calcTotal = Math.max(0, Math.round((sub - discAmount) * 100) / 100);
+            }
+            const paid = selectedRecord.paidAmount !== undefined ? Number(selectedRecord.paidAmount) : 0;
+            const due = Math.max(0, Math.round((calcTotal - paid) * 100) / 100);
+            const status = selectedRecord.paymentStatus || (due === 0 ? "PAID" : (paid > 0 ? "PARTIAL" : "PENDING"));
+
+            setBillingSubtotal(sub);
+            setBillingDiscount(disc);
+            setBillingDiscountType(discType);
+            setBillingTotalAmount(calcTotal);
+            setBillingPaidAmount(paid);
+            setBillingPaymentStatus(status);
+
             setExaminerNotes(selectedRecord.notes || "");
             setSuccessMessage("");
+
+            // Fetch dynamic test configurations & formulas for this patient's tests
+            if (selectedRecord._id && selectedRecord._id !== "demo-1" && selectedRecord._id !== "demo-2") {
+                const token = localStorage.getItem("adminToken");
+                fetch(getApiUrl(`/api/admin/registrations/${selectedRecord._id}/tests-config`), {
+                    headers: { "Authorization": `Bearer ${token}` }
+                })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.success && data.data) {
+                        setTestConfigs(data.data);
+                    }
+                })
+                .catch(err => console.error("Error fetching test configs:", err));
+            } else {
+                setTestConfigs({});
+            }
         }
     }, [selectedRecord]);
+
+    const isTestEntered = (item: TestResultEntry) => {
+        if (item.resultValue && String(item.resultValue).trim() !== "") return true;
+        if (item.inputValues && Object.values(item.inputValues).some(v => v !== undefined && v !== null && String(v).trim() !== "")) return true;
+        if (item.calculatedOutputs && item.calculatedOutputs.some(co => co.value !== null && co.value !== undefined)) return true;
+        return false;
+    };
 
     const handleApplyPatientChanges = () => {
         if (!selectedRecord) return;
@@ -284,16 +578,274 @@ export default function ExaminerDashboard() {
         });
     };
 
+    // Autocomplete & Test Selection handlers
+    const handleTestNameChange = (idx: number, typedName: string) => {
+        const trimmed = typedName.trim().toLowerCase();
 
+        // Check if the typed text matches an available test by test name
+        const exactMatch = availableSamples.find(s =>
+            getSampleTestName(s).toLowerCase().trim() === trimmed
+        );
 
-    const handleRemoveTestRow = (index: number) => {
-        setEditableResults(prev => prev.filter((_, i) => i !== index));
+        let updatedResults: TestResultEntry[] = [];
+
+        setEditableResults(prev => {
+            const copy = [...prev];
+            if (exactMatch) {
+                // If exact test name matched, update all details from that test
+                copy[idx] = {
+                    ...copy[idx],
+                    testId: exactMatch._id,
+                    testName: getSampleTestName(exactMatch),
+                    unit: exactMatch.units || exactMatch.unit || "",
+                    referenceRange: exactMatch.referenceRange || "-",
+                    category: exactMatch.category || "",
+                    patientPrice: parsePrice(exactMatch.patientPrice),
+                };
+            } else if (trimmed === "") {
+                // When test name is removed/cleared, completely reset testId, category, price, and observations!
+                copy[idx] = {
+                    ...copy[idx],
+                    testName: "",
+                    testId: "",
+                    category: "",
+                    patientPrice: 0,
+                    resultValue: "",
+                    unit: "",
+                    referenceRange: "-",
+                    inputValues: {},
+                    calculatedValues: {},
+                    calculatedOutputs: [],
+                };
+            } else {
+                // User is actively editing or typing a new test name:
+                // Clear the previous testId and category so it considers ONLY the new test name!
+                copy[idx] = {
+                    ...copy[idx],
+                    testName: typedName,
+                    testId: "",
+                    category: "",
+                    patientPrice: 0,
+                };
+            }
+            updatedResults = copy;
+            return copy;
+        });
+
+        if (exactMatch) {
+            fetchConfigForSample(exactMatch._id);
+        }
+
+        if (updatedResults.length > 0) {
+            recalculateBilling(updatedResults);
+        }
+
+        setActiveSearchIndex(idx);
+    };
+
+    const handleSelectSample = (idx: number, sample: any) => {
+        const sampleTestName = getSampleTestName(sample);
+        const price = parsePrice(sample.patientPrice);
+        const updatedRow: TestResultEntry = {
+            testId: sample._id,
+            testName: sampleTestName,
+            resultValue: "",
+            unit: sample.units || sample.unit || "",
+            referenceRange: sample.referenceRange || "-",
+            category: sample.category || "",
+            patientPrice: price,
+            flag: "Normal",
+            inputValues: {},
+            calculatedValues: {},
+            calculatedOutputs: [],
+        };
+
+        const newResults = [...editableResults];
+        newResults[idx] = updatedRow;
+        setEditableResults(newResults);
+        setActiveSearchIndex(null);
+        setExpandedTestIndex(idx); // auto-expand selected test
+        recalculateBilling(newResults);
+        fetchConfigForSample(sample._id);
+    };
+
+    const handleAddNewTestRow = () => {
+        const newRow: TestResultEntry = {
+            testId: "",
+            testName: "",
+            resultValue: "",
+            unit: "",
+            referenceRange: "-",
+            category: "",
+            patientPrice: 0,
+            flag: "Normal",
+            inputValues: {},
+            calculatedValues: {},
+            calculatedOutputs: [],
+        };
+        const newResults = [...editableResults, newRow];
+        setEditableResults(newResults);
+        const newIdx = newResults.length - 1;
+        setExpandedTestIndex(newIdx); // auto-expand new test
+        setActiveSearchIndex(newIdx); // focus search
+        recalculateBilling(newResults);
+    };
+
+    const handleRemoveTest = (removeIdx: number) => {
+        const newResults = editableResults.filter((_, i) => i !== removeIdx);
+        setEditableResults(newResults);
+        if (expandedTestIndex === removeIdx) {
+            setExpandedTestIndex(null);
+        } else if (expandedTestIndex !== null && expandedTestIndex > removeIdx) {
+            setExpandedTestIndex(expandedTestIndex - 1);
+        }
+        if (activeSearchIndex === removeIdx) {
+            setActiveSearchIndex(null);
+        }
+        // Deduct removed test amount from total and due amount
+        recalculateBilling(newResults);
+    };
+
+    const toggleExpandTest = (idx: number) => {
+        // Single accordion toggle: opening one automatically closes any previously open test
+        setExpandedTestIndex(prev => prev === idx ? null : idx);
+    };
+
+    const getFilteredSamples = (typedQuery: string) => {
+        // Collect all available samples + any tests from current patient record
+        const samplePool = [...availableSamples];
+        if (selectedRecord && Array.isArray(selectedRecord.tests)) {
+            selectedRecord.tests.forEach((t: any) => {
+                const tName = getSampleTestName(t);
+                if (tName && !samplePool.some(s => getSampleTestName(s).toLowerCase() === tName.toLowerCase())) {
+                    samplePool.push(typeof t === "object" ? t : { testName: tName, _id: t });
+                }
+            });
+        }
+
+        const q = (typedQuery || "").trim().toLowerCase();
+        if (!q) {
+            return samplePool.slice(0, 15);
+        }
+
+        // STRICTLY match by test name (testName / sampleName) ONLY — do not consider category!
+        const startsWith = samplePool.filter(s =>
+            getSampleTestName(s).toLowerCase().startsWith(q)
+        );
+        const contains = samplePool.filter(s =>
+            !getSampleTestName(s).toLowerCase().startsWith(q) &&
+            getSampleTestName(s).toLowerCase().includes(q)
+        );
+        let matches = [...startsWith, ...contains];
+
+        // Normalized matching (ignoring slashes, hyphens, and whitespace)
+        if (matches.length === 0) {
+            const cleanQ = q.replace(/[^a-z0-9]/g, "");
+            if (cleanQ.length > 1) {
+                const normMatches = samplePool.filter(s => {
+                    const cleanName = getSampleTestName(s).toLowerCase().replace(/[^a-z0-9]/g, "");
+                    return cleanName.includes(cleanQ);
+                });
+                matches = normMatches;
+            }
+        }
+
+        // Word boundary match
+        if (matches.length === 0 && q.length > 2) {
+            const words = q.split(/[\s/,-]+/).filter(w => w.length > 1);
+            if (words.length > 0) {
+                const wordMatches = samplePool.filter(s => {
+                    const sName = getSampleTestName(s).toLowerCase();
+                    return words.some(w => sName.includes(w));
+                });
+                matches = wordMatches;
+            }
+        }
+
+        return matches.slice(0, 20);
+    };
+
+    const handleDynamicInputChange = async (testIndex: number, paramKey: string, val: string) => {
+        const item = editableResults[testIndex];
+        const testId = item.testId;
+        const currentInputVals = { ...(item.inputValues || {}), [paramKey]: val };
+
+        // 1. Immediately update input state for seamless user typing
+        setEditableResults(prev => {
+            const copy = [...prev];
+            copy[testIndex] = {
+                ...copy[testIndex],
+                inputValues: currentInputVals
+            };
+            return copy;
+        });
+
+        if (!testId || !selectedRecord) return;
+        const config = testConfigs[testId];
+
+        // If no formula configured for this test, but dynamic inputs exist
+        if (!config || !config.hasFormulas) {
+            const entered = Object.entries(currentInputVals).filter(([_, v]) => v && String(v).trim() !== "");
+            if (entered.length > 0) {
+                const summary = entered.map(([k, v]) => `${k}: ${v}`).join(" | ");
+                setEditableResults(prev => {
+                    const copy = [...prev];
+                    copy[testIndex] = { ...copy[testIndex], resultValue: summary };
+                    return copy;
+                });
+            }
+            return;
+        }
+
+        // 2. Call backend calculation API to calculate formula outputs
+        setCalculatingTests(prev => ({ ...prev, [testId]: true }));
+        setCalculationErrors(prev => ({ ...prev, [testId]: null }));
+
+        try {
+            const token = localStorage.getItem("adminToken");
+            const res = await fetch(getApiUrl(`/api/admin/registrations/${selectedRecord._id}/tests/${testId}/calculate`), {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({ inputValues: currentInputVals })
+            });
+
+            const data = await res.json();
+            if (res.ok && data.success) {
+                const calculatedOutputs: CalculatedOutputItem[] = data.calculatedOutputs || [];
+                const calculatedValues = data.calculatedValues || {};
+
+                // Construct clean observation summary for report & verification
+                const summaryParts = calculatedOutputs
+                    .filter(co => co.value !== null && co.value !== undefined && !co.error)
+                    .map(co => `${co.name}: ${co.value}${co.unit && co.unit !== '-' ? ' ' + co.unit : ''}`);
+
+                setEditableResults(prev => {
+                    const copy = [...prev];
+                    copy[testIndex] = {
+                        ...copy[testIndex],
+                        calculatedValues,
+                        calculatedOutputs,
+                        resultValue: summaryParts.length > 0 ? summaryParts.join(" | ") : copy[testIndex].resultValue
+                    };
+                    return copy;
+                });
+            } else {
+                setCalculationErrors(prev => ({ ...prev, [testId]: data.message || "Calculation failed" }));
+            }
+        } catch (err: any) {
+            setCalculationErrors(prev => ({ ...prev, [testId]: err.message || "Calculation network error" }));
+        } finally {
+            setCalculatingTests(prev => ({ ...prev, [testId]: false }));
+        }
     };
 
     const handleSaveResults = async (submitForAuth: boolean = false) => {
         if (!selectedRecord) return;
 
-        const enteredCount = editableResults.filter(t => t.resultValue && String(t.resultValue).trim() !== "").length;
+        const enteredCount = editableResults.filter(isTestEntered).length;
         const pendingCount = editableResults.length - enteredCount;
 
         if (submitForAuth && enteredCount === 0) {
@@ -306,7 +858,7 @@ export default function ExaminerDashboard() {
 
         try {
             const token = localStorage.getItem("adminToken");
-            const newStatus = submitForAuth ? "PENDING" : (selectedRecord.authorizationStatus || "PENDING");
+            const newStatus = submitForAuth ? "PENDING_AUTHORIZATION" : (selectedRecord.authorizationStatus === "AUTHORIZED" ? "AUTHORIZED" : "RESULT_ENTERED");
             
             const payload = {
                 patientName: patientForm.patientName,
@@ -316,9 +868,17 @@ export default function ExaminerDashboard() {
                 address: patientForm.address,
                 referredBy: patientForm.referredBy,
                 testResults: editableResults,
+                tests: editableResults.map(r => r.testId).filter(Boolean),
+                subtotal: billingSubtotal,
+                discount: billingDiscount,
+                discountType: billingDiscountType,
+                totalAmount: billingTotalAmount,
+                paidAmount: billingPaidAmount,
+                paymentStatus: billingPaymentStatus,
                 authorizationStatus: newStatus,
                 notes: examinerNotes,
-                authorizedBy: selectedRecord.authorizedBy || ""
+                authorizedBy: selectedRecord.authorizedBy || "",
+                submitForAuth
             };
 
             const res = await fetch(getApiUrl(`/api/admin/registrations/${selectedRecord._id}/authorization`), {
@@ -346,6 +906,13 @@ export default function ExaminerDashboard() {
                             address: patientForm.address,
                             referredBy: patientForm.referredBy,
                             testResults: editableResults,
+                            tests: editableResults.map(r => r.testId).filter(Boolean),
+                            subtotal: billingSubtotal,
+                            discount: billingDiscount,
+                            discountType: billingDiscountType,
+                            totalAmount: billingTotalAmount,
+                            paidAmount: billingPaidAmount,
+                            paymentStatus: billingPaymentStatus,
                             notes: examinerNotes,
                             authorizationStatus: newStatus
                         };
@@ -425,8 +992,9 @@ export default function ExaminerDashboard() {
     // 1. FULL PAGE RESULT ENTRY WORKSPACE
     // =========================================================================
     if (selectedRecord) {
-        const currentEnteredCount = editableResults.filter(t => t.resultValue && String(t.resultValue).trim() !== "").length;
+        const currentEnteredCount = editableResults.filter(isTestEntered).length;
         const currentPendingCount = editableResults.length - currentEnteredCount;
+        const currentDue = Math.max(0, Math.round((billingTotalAmount - billingPaidAmount) * 100) / 100);
 
         return (
             <div className="space-y-6 font-sans animate-in fade-in duration-300">
@@ -568,7 +1136,7 @@ export default function ExaminerDashboard() {
                                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Patient Name</label>
                                     <input
                                         type="text"
-                                        value={patientForm.patientName}
+                                        value={patientForm.patientName || ""}
                                         onChange={(e) => setPatientForm({ ...patientForm, patientName: e.target.value })}
                                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 text-xs"
                                     />
@@ -578,7 +1146,7 @@ export default function ExaminerDashboard() {
                                         <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Age</label>
                                         <input
                                             type="number"
-                                            value={patientForm.ageValue}
+                                            value={patientForm.ageValue || ""}
                                             onChange={(e) => setPatientForm({ ...patientForm, ageValue: e.target.value })}
                                             className="w-full px-2 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 text-xs"
                                         />
@@ -586,7 +1154,7 @@ export default function ExaminerDashboard() {
                                     <div className="w-16">
                                         <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Unit</label>
                                         <select
-                                            value={patientForm.ageType}
+                                            value={patientForm.ageType || "Years"}
                                             onChange={(e) => setPatientForm({ ...patientForm, ageType: e.target.value })}
                                             className="w-full px-1.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 text-xs"
                                         >
@@ -599,7 +1167,7 @@ export default function ExaminerDashboard() {
                                 <div>
                                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Gender</label>
                                     <select
-                                        value={patientForm.gender}
+                                        value={patientForm.gender || "Male"}
                                         onChange={(e) => setPatientForm({ ...patientForm, gender: e.target.value })}
                                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 text-xs"
                                     >
@@ -612,7 +1180,7 @@ export default function ExaminerDashboard() {
                                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Mobile Contact</label>
                                     <input
                                         type="text"
-                                        value={patientForm.mobileNumber}
+                                        value={patientForm.mobileNumber || ""}
                                         onChange={(e) => setPatientForm({ ...patientForm, mobileNumber: e.target.value })}
                                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 text-xs"
                                     />
@@ -621,7 +1189,7 @@ export default function ExaminerDashboard() {
                                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Address</label>
                                     <input
                                         type="text"
-                                        value={patientForm.address}
+                                        value={patientForm.address || ""}
                                         onChange={(e) => setPatientForm({ ...patientForm, address: e.target.value })}
                                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 text-xs"
                                     />
@@ -648,8 +1216,65 @@ export default function ExaminerDashboard() {
                     )}
                 </div>
 
-                {/* Main Parameter Entry Table */}
+                {/* Main Parameter Entry Table & Financial Due Sync */}
                 <div className="bg-white border border-slate-200 p-6 shadow-sm space-y-4">
+                    {/* Financial & Due Balance Summary Bar */}
+                    <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                            <div>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Tests</span>
+                                <span className="text-sm font-black text-slate-800">{editableResults.length} Tests</span>
+                            </div>
+                            <div className="border-l border-slate-200 pl-4 sm:pl-6">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Subtotal</span>
+                                <span className="text-sm font-black text-slate-800">₹{billingSubtotal.toFixed(2)}</span>
+                            </div>
+                            {billingDiscount > 0 && (
+                                <div className="border-l border-slate-200 pl-4 sm:pl-6">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Discount</span>
+                                    <span className="text-sm font-black text-emerald-600">
+                                        -{billingDiscountType === "percentage" ? `${billingDiscount}%` : `₹${billingDiscount.toFixed(2)}`}
+                                    </span>
+                                </div>
+                            )}
+                            <div className="border-l border-slate-200 pl-4 sm:pl-6">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Net Payable</span>
+                                <span className="text-sm font-black text-indigo-700">₹{billingTotalAmount.toFixed(2)}</span>
+                            </div>
+                            <div className="border-l border-slate-200 pl-4 sm:pl-6">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Amount Paid</span>
+                                <span className="text-sm font-black text-slate-800">₹{billingPaidAmount.toFixed(2)}</span>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                            <div className="text-right">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Balance Due</span>
+                                <span className={cn(
+                                    "text-base font-black font-mono px-2 py-0.5 rounded",
+                                    currentDue > 0 ? "bg-rose-50 text-rose-700 border border-rose-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                )}>
+                                    ₹{currentDue.toFixed(2)}
+                                </span>
+                            </div>
+                            <div className="pl-1">
+                                {billingPaymentStatus === "PAID" ? (
+                                    <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                        PAID (Settled)
+                                    </span>
+                                ) : billingPaymentStatus === "PARTIAL" ? (
+                                    <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
+                                        PARTIAL DUE
+                                    </span>
+                                ) : (
+                                    <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-200">
+                                        UNPAID DUE
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
                         <div>
                             <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -657,7 +1282,7 @@ export default function ExaminerDashboard() {
                                 Test Parameter & Result Entry Table
                             </h2>
                             <p className="text-slate-500 text-xs font-semibold mt-0.5">
-                                Only entered tests will appear in Pathologist Authorization. Unentered tests remain pending.
+                                Click the <span className="font-bold text-indigo-600">"V" icon</span> to view and enter parameters for that test. Type test name for autocomplete search.
                             </p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -672,82 +1297,393 @@ export default function ExaminerDashboard() {
                         </div>
                     </div>
 
-                    <div className="border border-slate-200 overflow-hidden shadow-sm">
+                    <div className="border border-slate-200 overflow-visible shadow-sm">
                         <table className="w-full text-left border-collapse font-sans">
                             <thead>
                                 <tr className="bg-slate-100/90 border-b border-slate-200 font-black text-slate-700 text-xs uppercase tracking-wider">
-                                    <th className="py-3.5 px-4 w-[30%]">Test Parameter Name</th>
-                                    <th className="py-3.5 px-4 w-[24%]">Observed Value</th>
-                                    <th className="py-3.5 px-4 w-[15%]">Unit</th>
-                                    <th className="py-3.5 px-4 w-[19%]">Reference Range</th>
-                                    <th className="py-3.5 px-4 w-[12%] text-center">Status</th>
+                                    <th className="py-3 px-3 w-14 text-center">V</th>
+                                    <th className="py-3 px-4 w-[32%]">Test Parameter Name</th>
+                                    <th className="py-3 px-4 w-[16%]">Category & Price</th>
+                                    <th className="py-3 px-4 w-[28%]">Observation / Formula Summary</th>
+                                    <th className="py-3 px-3 w-[12%] text-center">Status</th>
+                                    <th className="py-3 px-3 w-14 text-center">Action</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 bg-white">
                                 {editableResults.map((item, idx) => {
-                                    const isEntered = Boolean(item.resultValue && String(item.resultValue).trim() !== "");
+                                    const testId = item.testId;
+                                    const config = testId ? testConfigs[testId] : null;
+                                    const isDynamic = Boolean(config && (config.hasDynamicInputs || config.hasFormulas));
+                                    const isEntered = isTestEntered(item);
+                                    const isCalculating = Boolean(testId && calculatingTests[testId]);
+                                    const calcError = testId ? calculationErrors[testId] : null;
+                                    const isExpanded = expandedTestIndex === idx;
+                                    const isSearchOpen = activeSearchIndex === idx;
+                                    const filteredSamples = getFilteredSamples(item.testName);
+
                                     return (
-                                        <tr key={idx} className={cn("transition-colors", isEntered ? "bg-emerald-50/20 hover:bg-emerald-50/40" : "hover:bg-slate-50/70")}>
-                                            <td className="py-3 px-3">
-                                                <input
-                                                    type="text"
-                                                    value={item.testName}
-                                                    onChange={(e) => handleResultChange(idx, "testName", e.target.value)}
-                                                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-none text-xs font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 shadow-xs"
-                                                />
-                                            </td>
+                                        <React.Fragment key={idx}>
+                                            <tr className={cn(
+                                                "transition-colors",
+                                                isExpanded ? "bg-indigo-50/40" : (isEntered ? "bg-emerald-50/20 hover:bg-emerald-50/40" : "hover:bg-slate-50/70")
+                                            )}>
+                                                {/* V Chevron Toggle Accordion Button */}
+                                                <td className="py-3 px-3 text-center align-middle">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => toggleExpandTest(idx)}
+                                                        className={cn(
+                                                            "w-8 h-8 rounded-lg border transition-all inline-flex items-center justify-center cursor-pointer",
+                                                            isExpanded
+                                                                ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                                                                : "bg-slate-50 text-slate-600 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-300 border-slate-200"
+                                                        )}
+                                                        title={isExpanded ? "Collapse input fields (V)" : "Click (V) to view and enter input fields"}
+                                                    >
+                                                        {isExpanded ? (
+                                                            <ChevronUp className="w-4 h-4" />
+                                                        ) : (
+                                                            <ChevronDown className="w-4 h-4" />
+                                                        )}
+                                                    </button>
+                                                </td>
 
-                                            <td className="py-3 px-3">
-                                                <input
-                                                    type="text"
-                                                    placeholder="Enter value (e.g. 13.5)"
-                                                    value={item.resultValue}
-                                                    onChange={(e) => handleResultChange(idx, "resultValue", e.target.value)}
-                                                    className={cn(
-                                                        "w-full px-3.5 py-2.5 rounded-none text-xs outline-none shadow-xs transition-all",
-                                                        isEntered
-                                                            ? "bg-emerald-50/60 border-2 border-emerald-400 font-black text-emerald-950 focus:ring-1 focus:ring-emerald-600 focus:border-emerald-600"
-                                                            : "bg-indigo-50/30 border border-indigo-200 font-semibold text-slate-900 placeholder:text-slate-400 focus:ring-1 focus:ring-indigo-600 focus:border-indigo-600"
+                                                {/* Test Name Input & Autocomplete Dropdown */}
+                                                <td className="py-3 px-4 relative align-middle">
+                                                    <div className="relative">
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Type test name (e.g. Lipid, Glucose, CBC)..."
+                                                            value={item.testName || ""}
+                                                            onChange={(e) => handleTestNameChange(idx, e.target.value)}
+                                                            onFocus={() => setActiveSearchIndex(idx)}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === "Enter" && filteredSamples.length > 0) {
+                                                                    e.preventDefault();
+                                                                    handleSelectSample(idx, filteredSamples[0]);
+                                                                }
+                                                            }}
+                                                            className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 shadow-xs"
+                                                        />
+
+                                                        {/* Autocomplete Dropdown */}
+                                                        {isSearchOpen && (
+                                                            <div className="absolute left-0 top-full mt-1 w-80 max-h-60 overflow-y-auto bg-white border border-slate-300 shadow-2xl rounded-lg z-50 divide-y divide-slate-100">
+                                                                <div className="p-2 bg-slate-100/80 flex items-center justify-between text-[10px] font-black text-slate-500 uppercase tracking-wider sticky top-0">
+                                                                    <span>Select Lab Test ({filteredSamples.length})</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setActiveSearchIndex(null)}
+                                                                        className="text-slate-400 hover:text-slate-700 font-bold px-1"
+                                                                    >
+                                                                        ✕
+                                                                    </button>
+                                                                </div>
+
+                                                                {filteredSamples.length === 0 ? (
+                                                                    <div className="p-3 text-xs text-slate-500 text-center font-medium">
+                                                                        <div>No tests found matching "{item.testName}"</div>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleTestNameChange(idx, "")}
+                                                                            className="mt-2 px-2.5 py-1 text-[11px] font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded cursor-pointer"
+                                                                        >
+                                                                            Clear to browse all tests
+                                                                        </button>
+                                                                    </div>
+                                                                ) : (
+                                                                    filteredSamples.map((sample) => {
+                                                                        const samplePrice = parsePrice(sample.patientPrice);
+                                                                        const typed = (item.testName || "").trim().toLowerCase();
+                                                                        const sName = getSampleTestName(sample);
+                                                                        const isPrefixMatch = typed && sName.toLowerCase().startsWith(typed);
+
+                                                                        return (
+                                                                            <button
+                                                                                key={sample._id}
+                                                                                type="button"
+                                                                                onClick={() => handleSelectSample(idx, sample)}
+                                                                                className="w-full text-left p-2.5 hover:bg-indigo-50/80 transition-colors flex items-center justify-between gap-2 cursor-pointer group"
+                                                                            >
+                                                                                <div className="min-w-0">
+                                                                                    <div className="text-xs font-bold text-slate-900 group-hover:text-indigo-700 truncate">
+                                                                                        {isPrefixMatch ? (
+                                                                                            <span>
+                                                                                                <strong className="text-indigo-600 underline decoration-indigo-400">
+                                                                                                    {sName.substring(0, typed.length)}
+                                                                                                </strong>
+                                                                                                {sName.substring(typed.length)}
+                                                                                            </span>
+                                                                                        ) : (
+                                                                                            sName
+                                                                                        )}
+                                                                                    </div>
+                                                                                    <div className="text-[10px] text-slate-500 font-medium truncate flex items-center gap-1.5 mt-0.5">
+                                                                                        {sample.organ && sample.organ !== "-" && (
+                                                                                            <span className="text-slate-600 font-bold">{sample.organ}</span>
+                                                                                        )}
+                                                                                        {sample.organ && sample.organ !== "-" && sample.category && sample.category !== "-" && (
+                                                                                            <span className="text-slate-300">•</span>
+                                                                                        )}
+                                                                                        {sample.category && sample.category !== "-" && (
+                                                                                            <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 text-slate-600 rounded text-[9px] font-black uppercase">
+                                                                                                {sample.category}
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                </div>
+                                                                                <div className="text-right shrink-0">
+                                                                                    <span className="text-xs font-black font-mono text-indigo-600">
+                                                                                        ₹{samplePrice.toFixed(2)}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </button>
+                                                                        );
+                                                                    })
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </td>
+
+                                                {/* Category & Price */}
+                                                <td className="py-3 px-4 align-middle">
+                                                    <div className="text-xs font-bold text-slate-800">
+                                                        ₹{(item.patientPrice || 0).toFixed(2)}
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-400 font-medium">
+                                                        {item.category || (item.testName ? "Diagnostic" : "—")}
+                                                    </div>
+                                                </td>
+
+                                                {/* Observed / Calculated Summary */}
+                                                <td className="py-3 px-4 align-middle">
+                                                    {item.resultValue && String(item.resultValue).trim() !== "" ? (
+                                                        <div className="text-xs font-black text-slate-900 truncate" title={item.resultValue}>
+                                                            {item.resultValue}
+                                                            {item.unit && !item.resultValue.includes(item.unit) ? ` ${item.unit}` : ""}
+                                                        </div>
+                                                    ) : (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => toggleExpandTest(idx)}
+                                                            className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline decoration-indigo-300 flex items-center gap-1 cursor-pointer"
+                                                        >
+                                                            <span>Click (V) to record values</span>
+                                                        </button>
                                                     )}
-                                                />
-                                            </td>
+                                                </td>
 
-                                            <td className="py-3 px-3">
-                                                <input
-                                                    type="text"
-                                                    placeholder="e.g. mg/dL"
-                                                    value={item.unit}
-                                                    onChange={(e) => handleResultChange(idx, "unit", e.target.value)}
-                                                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-none text-xs font-semibold text-slate-800 outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 shadow-xs"
-                                                />
-                                            </td>
+                                                {/* Status Badge */}
+                                                <td className="py-3 px-3 text-center align-middle">
+                                                    {isEntered ? (
+                                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                                                            Entered
+                                                        </span>
+                                                    ) : (
+                                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold rounded-md bg-amber-100 text-amber-800 border border-amber-200">
+                                                            <span className="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
+                                                            Pending
+                                                        </span>
+                                                    )}
+                                                </td>
 
-                                            <td className="py-3 px-3">
-                                                <input
-                                                    type="text"
-                                                    placeholder="e.g. 70 - 100 mg/dL"
-                                                    value={item.referenceRange}
-                                                    onChange={(e) => handleResultChange(idx, "referenceRange", e.target.value)}
-                                                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-none text-xs font-semibold text-slate-700 outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 shadow-xs"
-                                                />
-                                            </td>
+                                                {/* Remove Test Button */}
+                                                <td className="py-3 px-3 text-center align-middle">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRemoveTest(idx)}
+                                                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                                                        title="Remove Test (Deducts amount from total and due)"
+                                                    >
+                                                        <Trash2 className="w-4 h-4" />
+                                                    </button>
+                                                </td>
+                                            </tr>
 
-                                            <td className="py-3 px-3 text-center">
-                                                {isEntered ? (
-                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
-                                                        Entered
-                                                    </span>
-                                                ) : (
-                                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold rounded-md bg-amber-100 text-amber-800 border border-amber-200">
-                                                        <span className="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
-                                                        Pending
-                                                    </span>
-                                                )}
-                                            </td>
+                                            {/* Accordion Expansion Panel: ONLY shown when this test's V icon is clicked */}
+                                            {isExpanded && (
+                                                <tr className="bg-slate-50/80 border-b-2 border-indigo-200">
+                                                    <td colSpan={6} className="p-4 sm:p-5">
+                                                        <div className="p-4 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
+                                                            {isDynamic ? (
+                                                                <>
+                                                                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <Calculator className="w-4 h-4 text-indigo-600" />
+                                                                            <span className="text-xs font-black text-slate-900">
+                                                                                {item.testName} – Multi-Parameter & Formula Calculation
+                                                                            </span>
+                                                                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200 uppercase tracking-wider">
+                                                                                Formula Test
+                                                                            </span>
+                                                                        </div>
+                                                                        <span className="text-[11px] font-bold text-slate-500">
+                                                                            Ref: {item.referenceRange || "-"}
+                                                                        </span>
+                                                                    </div>
 
+                                                                    {/* Section 1: Inputs Grid */}
+                                                                    <div>
+                                                                        <div className="flex items-center justify-between mb-2.5">
+                                                                            <span className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                                                                                <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+                                                                                Input Parameters ({config?.inputConfig?.parameters?.length || 1})
+                                                                            </span>
+                                                                            <span className="text-[10px] font-bold text-slate-400">
+                                                                                Enter observed values to trigger automatic backend formula calculation
+                                                                            </span>
+                                                                        </div>
 
-                                        </tr>
+                                                                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                                                                            {(config?.inputConfig?.parameters || []).map((param) => {
+                                                                                const val = item.inputValues?.[param.key] ?? "";
+                                                                                return (
+                                                                                    <div key={param.key} className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                                                                                        <div className="flex items-center justify-between">
+                                                                                            <label className="text-[11px] font-black text-slate-800 block truncate">
+                                                                                                {param.name}
+                                                                                            </label>
+                                                                                            <span className="text-[10px] font-mono font-bold text-slate-500">
+                                                                                                {param.unit ? param.unit : "-"}
+                                                                                            </span>
+                                                                                        </div>
+                                                                                        <input
+                                                                                            type="number"
+                                                                                            step="any"
+                                                                                            placeholder={`Enter ${param.name}`}
+                                                                                            value={val || ""}
+                                                                                            onChange={(e) => handleDynamicInputChange(idx, param.key, e.target.value)}
+                                                                                            className="w-full px-3 py-1.5 bg-white border border-slate-200 font-black text-xs text-slate-900 outline-none focus:ring-2 focus:ring-blue-500 rounded"
+                                                                                        />
+                                                                                    </div>
+                                                                                );
+                                                                            })}
+                                                                        </div>
+                                                                    </div>
+
+                                                                    {/* Section 2: Calculated Outputs */}
+                                                                    {config?.hasFormulas && (
+                                                                        <div className="pt-3 border-t border-slate-100">
+                                                                            <div className="flex items-center justify-between mb-2">
+                                                                                <span className="text-xs font-black uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
+                                                                                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                                                                                    Automatically Calculated Formula Results
+                                                                                </span>
+                                                                                {isCalculating && (
+                                                                                    <span className="text-[10px] font-bold text-indigo-600 flex items-center gap-1">
+                                                                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                                                                        Calculating...
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+
+                                                                            {calcError && (
+                                                                                <div className="p-2 mb-2 bg-rose-50 border border-rose-200 rounded text-rose-700 text-[11px] font-bold flex items-center gap-1.5">
+                                                                                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                                                                    <span>{calcError}</span>
+                                                                                </div>
+                                                                            )}
+
+                                                                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                                                                                {(config?.calculationConfig?.formulas || []).map((formula) => {
+                                                                                    const outItem = item.calculatedOutputs?.find(co => co.key === formula.outputKey);
+                                                                                    const calculatedVal = outItem?.value ?? item.calculatedValues?.[formula.outputKey];
+                                                                                    const hasVal = calculatedVal !== undefined && calculatedVal !== null && !isNaN(Number(calculatedVal));
+
+                                                                                    return (
+                                                                                        <div
+                                                                                            key={formula.outputKey}
+                                                                                            className={cn(
+                                                                                                "p-3 rounded-lg border flex items-center justify-between transition-all",
+                                                                                                hasVal
+                                                                                                    ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
+                                                                                                    : "bg-slate-50 border-slate-200 text-slate-500"
+                                                                                            )}
+                                                                                        >
+                                                                                            <div>
+                                                                                                <div className="text-[11px] font-black text-slate-700">
+                                                                                                    {formula.outputName}
+                                                                                                </div>
+                                                                                                <div className="text-[10px] font-mono text-slate-400">
+                                                                                                    {formula.expression}
+                                                                                                </div>
+                                                                                            </div>
+                                                                                            <div className="text-right">
+                                                                                                <div className="text-sm font-black font-mono">
+                                                                                                    {hasVal ? calculatedVal : "—"}
+                                                                                                </div>
+                                                                                                <div className="text-[10px] font-bold text-slate-400">
+                                                                                                    {formula.unit || "-"}
+                                                                                                </div>
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    );
+                                                                                })}
+                                                                            </div>
+                                                                        </div>
+                                                                    )}
+                                                                </>
+                                                            ) : (
+                                                                /* Standard Non-Dynamic Test Direct Entry */
+                                                                <div className="space-y-3">
+                                                                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                                                                        <span className="text-xs font-black text-slate-900">
+                                                                            {item.testName} – Direct Observation Entry
+                                                                        </span>
+                                                                        <span className="text-[11px] font-bold text-slate-500">
+                                                                            Standard Test Parameter
+                                                                        </span>
+                                                                    </div>
+
+                                                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                                                        <div>
+                                                                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 block mb-1">
+                                                                                Observed Value *
+                                                                            </label>
+                                                                            <input
+                                                                                type="text"
+                                                                                placeholder="e.g. 13.5"
+                                                                                value={item.resultValue || ""}
+                                                                                onChange={(e) => handleResultChange(idx, "resultValue", e.target.value)}
+                                                                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 font-black text-xs text-slate-900 rounded outline-none focus:ring-2 focus:ring-indigo-500"
+                                                                            />
+                                                                        </div>
+
+                                                                        <div>
+                                                                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 block mb-1">
+                                                                                Unit
+                                                                            </label>
+                                                                            <input
+                                                                                type="text"
+                                                                                placeholder="e.g. g/dL, mg/dL"
+                                                                                value={item.unit || ""}
+                                                                                onChange={(e) => handleResultChange(idx, "unit", e.target.value)}
+                                                                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 font-semibold text-xs text-slate-800 rounded outline-none focus:ring-2 focus:ring-indigo-500"
+                                                                            />
+                                                                        </div>
+
+                                                                        <div>
+                                                                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 block mb-1">
+                                                                                Reference Range
+                                                                            </label>
+                                                                            <input
+                                                                                type="text"
+                                                                                placeholder="e.g. 12.0 - 15.5"
+                                                                                value={item.referenceRange || ""}
+                                                                                onChange={(e) => handleResultChange(idx, "referenceRange", e.target.value)}
+                                                                                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 font-semibold text-xs text-slate-700 rounded outline-none focus:ring-2 focus:ring-indigo-500"
+                                                                            />
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </React.Fragment>
                                     );
                                 })}
                             </tbody>

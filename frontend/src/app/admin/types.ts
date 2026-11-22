@@ -69,7 +69,8 @@ export interface Staff {
     name: string;
     email: string;
     mobileNumber?: string;
-    role: "admin" | "registration" | "authorization" | "examiner" | "inventory";
+    role?: "admin" | "registration" | "authorization" | "examiner" | "inventory" | "finance" | string;
+    roles?: string[];
     status: "active" | "inactive";
     createdAt: string;
     updatedAt: string;

@@ -59,15 +59,27 @@ export default function UnifiedSignIn() {
                 localStorage.setItem(`${role}Token`, data.token);
                 if (data.admin) {
                     localStorage.setItem("adminUser", JSON.stringify(data.admin));
-                    if (data.admin.role === "authorization") {
-                        window.location.href = "/authorization";
-                        return;
-                    } else if (data.admin.role === "examiner") {
-                        window.location.href = "/examiner";
-                        return;
-                    } else if (data.admin.role === "registration") {
-                        window.location.href = "/registration";
-                        return;
+                    const userRoles: string[] = Array.isArray(data.admin.roles) && data.admin.roles.length > 0
+                        ? data.admin.roles
+                        : [data.admin.role || "admin"];
+
+                    if (!userRoles.includes("admin")) {
+                        if (userRoles.includes("registration")) {
+                            window.location.href = "/registration";
+                            return;
+                        } else if (userRoles.includes("examiner")) {
+                            window.location.href = "/examiner";
+                            return;
+                        } else if (userRoles.includes("authorization")) {
+                            window.location.href = "/authorization";
+                            return;
+                        } else if (userRoles.includes("inventory")) {
+                            window.location.href = "/admin/inventory";
+                            return;
+                        } else if (userRoles.includes("finance")) {
+                            window.location.href = "/admin/finance";
+                            return;
+                        }
                     }
                 }
                 window.location.href = `/${role}/dashboard`;

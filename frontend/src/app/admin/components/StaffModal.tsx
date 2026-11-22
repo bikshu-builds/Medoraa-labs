@@ -11,6 +11,15 @@ interface StaffModalProps {
     staff?: Staff | null;
 }
 
+const AVAILABLE_ROLES = [
+    { id: "admin", label: "Admin", desc: "Full access across all lab systems & settings", badge: "bg-purple-50 text-purple-700 border-purple-200" },
+    { id: "registration", label: "Registration Desk", desc: "Patient intake, test ordering & billing", badge: "bg-cyan-50 text-cyan-700 border-cyan-200" },
+    { id: "examiner", label: "Examiner", desc: "Input observations & auto formula calculations", badge: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+    { id: "authorization", label: "Authorization", desc: "Verify test results & official sign-offs", badge: "bg-amber-50 text-amber-700 border-amber-200" },
+    { id: "inventory", label: "Inventory", desc: "Stock management, containers & reagents", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+    { id: "finance", label: "Finance", desc: "Financial metrics & doctor referral ledger", badge: "bg-blue-50 text-blue-700 border-blue-200" },
+];
+
 const StaffModal: React.FC<StaffModalProps> = ({ isOpen, onClose, onSave, staff }) => {
     const [formData, setFormData] = useState({
         name: "",
@@ -18,6 +27,7 @@ const StaffModal: React.FC<StaffModalProps> = ({ isOpen, onClose, onSave, staff 
         mobileNumber: "",
         password: "",
         role: "registration",
+        roles: ["registration"] as string[],
         status: "active"
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -25,12 +35,16 @@ const StaffModal: React.FC<StaffModalProps> = ({ isOpen, onClose, onSave, staff 
 
     useEffect(() => {
         if (staff) {
+            const initialRoles = Array.isArray(staff.roles) && staff.roles.length > 0
+                ? staff.roles
+                : [staff.role || "registration"];
             setFormData({
                 name: staff.name || "",
                 email: staff.email || "",
                 mobileNumber: staff.mobileNumber || "",
                 password: "", // blank password for editing
-                role: staff.role || "registration",
+                role: initialRoles[0] || "registration",
+                roles: initialRoles,
                 status: staff.status || "active"
             });
         } else {
@@ -40,11 +54,35 @@ const StaffModal: React.FC<StaffModalProps> = ({ isOpen, onClose, onSave, staff 
                 mobileNumber: "",
                 password: "",
                 role: "registration",
+                roles: ["registration"],
                 status: "active"
             });
         }
         setError("");
     }, [staff, isOpen]);
+
+    const handleRoleToggle = (roleId: string) => {
+        setFormData(prev => {
+            const currentRoles = [...prev.roles];
+            let newRoles: string[] = [];
+
+            if (currentRoles.includes(roleId)) {
+                // Remove if more than one role is selected
+                newRoles = currentRoles.filter(r => r !== roleId);
+                if (newRoles.length === 0) {
+                    newRoles = [roleId]; // Keep at least one role
+                }
+            } else {
+                newRoles = [...currentRoles, roleId];
+            }
+
+            return {
+                ...prev,
+                roles: newRoles,
+                role: newRoles[0] || "registration"
+            };
+        });
+    };
 
     if (!isOpen) return null;
 
@@ -175,33 +213,62 @@ const StaffModal: React.FC<StaffModalProps> = ({ isOpen, onClose, onSave, staff 
                             </div>
                         </div>
 
-                        {/* Role & Status */}
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="space-y-1.5">
-                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Role (*)</label>
-                                <select 
-                                    value={formData.role}
-                                    onChange={(e) => setFormData({...formData, role: e.target.value})}
-                                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded text-sm font-bold text-slate-700 outline-none focus:ring-1 focus:ring-blue-500 appearance-none"
-                                >
-                                    <option value="registration">Registration</option>
-                                    <option value="examiner">Examiner</option>
-                                    <option value="authorization">Authorization</option>
-                                    <option value="inventory">Inventory</option>
-                                    <option value="admin">Admin</option>
-                                </select>
+                        {/* Assigned Roles (Multi-Role Support) */}
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                                    Assigned Roles & Dashboards (*)
+                                </label>
+                                <span className="text-[10px] font-semibold text-slate-400">
+                                    {formData.roles.length} selected
+                                </span>
                             </div>
-                            <div className="space-y-1.5">
-                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Status (*)</label>
-                                <select 
-                                    value={formData.status}
-                                    onChange={(e) => setFormData({...formData, status: e.target.value})}
-                                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded text-sm font-bold text-slate-700 outline-none focus:ring-1 focus:ring-blue-500 appearance-none"
-                                >
-                                    <option value="active">Active</option>
-                                    <option value="inactive">Inactive</option>
-                                </select>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto p-1 border border-slate-200 rounded-lg bg-slate-50/50">
+                                {AVAILABLE_ROLES.map((r) => {
+                                    const isChecked = formData.roles.includes(r.id);
+                                    return (
+                                        <button
+                                            key={r.id}
+                                            type="button"
+                                            onClick={() => handleRoleToggle(r.id)}
+                                            className={cn(
+                                                "flex items-start gap-2.5 p-2 rounded-md border text-left transition-all cursor-pointer",
+                                                isChecked
+                                                    ? "bg-white border-blue-500 shadow-xs ring-1 ring-blue-500/30"
+                                                    : "bg-white/80 border-slate-200 hover:bg-slate-100/70"
+                                            )}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={isChecked}
+                                                onChange={() => {}} // controlled by button onClick
+                                                className="mt-0.5 w-3.5 h-3.5 text-blue-600 rounded border-slate-300 focus:ring-blue-500 pointer-events-none"
+                                            />
+                                            <div className="min-w-0 flex-1">
+                                                <div className="text-xs font-bold text-slate-800 leading-tight">
+                                                    {r.label}
+                                                </div>
+                                                <div className="text-[10px] text-slate-400 leading-snug truncate">
+                                                    {r.desc}
+                                                </div>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
                             </div>
+                        </div>
+
+                        {/* Status */}
+                        <div className="space-y-1.5">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Account Status (*)</label>
+                            <select 
+                                value={formData.status}
+                                onChange={(e) => setFormData({...formData, status: e.target.value})}
+                                className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded text-sm font-bold text-slate-700 outline-none focus:ring-1 focus:ring-blue-500 appearance-none"
+                            >
+                                <option value="active">Active</option>
+                                <option value="inactive">Inactive</option>
+                            </select>
                         </div>
                     </div>
                 </form>
