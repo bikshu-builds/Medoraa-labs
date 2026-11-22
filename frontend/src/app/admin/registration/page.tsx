@@ -677,6 +677,46 @@ const PatientRegistrationForm: React.FC = () => {
   const [isTransferModalOpen, setIsTransferModalOpen] =
     useState<boolean>(false);
 
+  // Doctor Referral Pricing Helpers
+  const getSelectedDoctorRecord = () => {
+    const docQuery = (formData.selectedDoctor || savedRecord?.referredBy || "").trim();
+    if (!docQuery || docQuery === "Self" || docQuery === "Medoraa Labs (Our Lab)") {
+      return null;
+    }
+    const docQueryLower = docQuery.toLowerCase();
+    return (
+      doctors.find((d: any) => {
+        if (!d) return false;
+        const dNameLower = (d.doctorName || "").toLowerCase();
+        const dCode = d.doctorCode || "";
+        if (d._id === docQuery) return true;
+        if (dNameLower && (docQueryLower.includes(dNameLower) || dNameLower.includes(docQueryLower))) return true;
+        if (dCode && docQuery.includes(dCode)) return true;
+        const formatted = `${d.doctorName} (Ref: ${d.doctorCode || (d._id && d._id.slice(-4).toUpperCase())})`;
+        if (formatted.toLowerCase() === docQueryLower) return true;
+        return false;
+      }) || null
+    );
+  };
+
+  const getEffectivePatientPrice = (sample: any, doctorObj?: any) => {
+    const activeDoc = doctorObj !== undefined ? doctorObj : getSelectedDoctorRecord();
+    if (activeDoc && sample?.doctorPricing && Array.isArray(sample.doctorPricing)) {
+      const entry = sample.doctorPricing.find((dp: any) => {
+        const docId = typeof dp.doctorId === "object" ? dp.doctorId?._id : dp.doctorId;
+        return String(docId) === String(activeDoc._id);
+      });
+      if (entry && entry.patientPrice && entry.patientPrice !== "-" && String(entry.patientPrice).trim() !== "") {
+        const parsed = parseFloat(entry.patientPrice);
+        if (!isNaN(parsed) && parsed >= 0) {
+          return parsed;
+        }
+      }
+    }
+    const defP = parseFloat(sample.patientPrice);
+    return !isNaN(defP) ? defP : 0;
+  };
+
   // Test selection states
   const [showTestSelection, setShowTestSelection] = useState(false);
   const [showContainerModal, setShowContainerModal] = useState(false);
@@ -835,9 +875,10 @@ const PatientRegistrationForm: React.FC = () => {
     setIsSavingTests(true);
     try {
       const token = localStorage.getItem("adminToken");
+      const activeDoc = getSelectedDoctorRecord();
       const subtotal = availableSamples
         .filter((s) => selectedTestIds.includes(s._id))
-        .reduce((sum, s) => sum + (parseFloat(s.patientPrice) || 0), 0);
+        .reduce((sum, s) => sum + getEffectivePatientPrice(s, activeDoc), 0);
       const rawDiscount = parseFloat(discountVal) || 0;
       const calculatedDiscount = (subtotal * rawDiscount) / 100;
       const finalDiscount = Math.min(subtotal, Math.max(0, calculatedDiscount));
@@ -2308,9 +2349,29 @@ const PatientRegistrationForm: React.FC = () => {
                               </div>
 
                               <div className="text-right shrink-0 flex flex-col items-end justify-between h-full min-h-[50px]">
-                                <span className="text-xs font-black text-slate-900 dark:text-white">
-                                  ₹{parseFloat(sample.patientPrice) || 0}
-                                </span>
+                                {(() => {
+                                  const activeDoc = getSelectedDoctorRecord();
+                                  const effectivePrice = getEffectivePatientPrice(sample, activeDoc);
+                                  const hasCustomRate = activeDoc && (sample?.doctorPricing || []).some(
+                                    (dp: any) => {
+                                      const docId = typeof dp.doctorId === "object" ? dp.doctorId?._id : dp.doctorId;
+                                      return String(docId) === String(activeDoc._id) &&
+                                        dp.patientPrice && dp.patientPrice !== "-" && String(dp.patientPrice).trim() !== "";
+                                    }
+                                  );
+                                  return (
+                                    <div className="flex flex-col items-end">
+                                      <span className="text-xs font-black text-slate-900 dark:text-white">
+                                        ₹{effectivePrice}
+                                      </span>
+                                      {hasCustomRate && (
+                                        <span className="text-[8px] font-extrabold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-1 py-0.2 rounded border border-blue-200/50 mt-0.5">
+                                          Dr. Rate
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                                 <div
                                   className={cn(
                                     "w-4 h-4 rounded-full border flex items-center justify-center transition-all",
@@ -2377,7 +2438,7 @@ const PatientRegistrationForm: React.FC = () => {
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span className="font-extrabold text-slate-900 dark:text-white">
-                              ₹{t.patientPrice}
+                              ₹{getEffectivePatientPrice(t, getSelectedDoctorRecord())}
                             </span>
                             <button
                               onClick={() => toggleTestSelection(t._id)}
@@ -2393,10 +2454,11 @@ const PatientRegistrationForm: React.FC = () => {
 
                 <div className="p-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-100 dark:border-slate-800 space-y-3.5 shrink-0">
                   {(() => {
+                    const activeDoc = getSelectedDoctorRecord();
                     const subtotal = availableSamples
                       .filter((s) => selectedTestIds.includes(s._id))
                       .reduce(
-                        (sum, s) => sum + (parseFloat(s.patientPrice) || 0),
+                        (sum, s) => sum + getEffectivePatientPrice(s, activeDoc),
                         0,
                       );
                     const rawDiscount = parseFloat(discountVal) || 0;
@@ -4853,9 +4915,10 @@ const PatientRegistrationForm: React.FC = () => {
 
             {/* Amount Box */}
             {(() => {
+              const activeDoc = getSelectedDoctorRecord();
               const subtotal = availableSamples
                 .filter((s) => selectedTestIds.includes(s._id))
-                .reduce((sum, s) => sum + (parseFloat(s.patientPrice) || 0), 0);
+                .reduce((sum, s) => sum + getEffectivePatientPrice(s, activeDoc), 0);
               const rawDiscount = parseFloat(discountVal) || 0;
               const calculatedDiscount =
                 discountType === "percentage"

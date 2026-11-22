@@ -977,7 +977,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
     const timeStr = record.registrationTime || new Date().toLocaleTimeString();
 
     const tests = record.tests || [];
-    const computedSubtotal = tests.reduce((sum, t) => sum + (parseFloat(t.patientPrice || t.price || 0) || 0), 0);
+    const computedSubtotal = tests.reduce((sum, t) => sum + getTestPatientPrice(t, record), 0);
     const subtotal = (record.subtotal !== undefined && record.subtotal > 0) ? record.subtotal : computedSubtotal;
 
     let rawDiscount = record.discount || 0;
@@ -1340,7 +1340,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                                         <td style="text-align: center; font-weight: 700;">${(chunkIndex * 6) + idx + 1}</td>
                                         <td style="font-weight: 700;">${typeof t === 'string' ? t : (t.testName || t.name)}</td>
                                         <td style="text-transform: uppercase; font-size: 9.5px; color: #475569;">${(typeof t === 'object' && t.category) ? t.category : "General"}</td>
-                                        <td style="text-align: right; font-weight: 800; font-family: monospace;">₹${parseFloat(t.patientPrice || 0).toFixed(2)}</td>
+                                        <td style="text-align: right; font-weight: 800; font-family: monospace;">₹${getTestPatientPrice(t, record).toFixed(2)}</td>
                                     </tr>
                                 `).join("") : `
                                     <tr>

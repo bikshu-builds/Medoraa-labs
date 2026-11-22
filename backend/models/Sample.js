@@ -62,6 +62,25 @@ const sampleSchema = new mongoose.Schema(
       default: "-",
       trim: true,
     },
+    doctorPricing: [
+      {
+        doctorId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Doctor",
+          required: true,
+        },
+        labPrice: {
+          type: String,
+          default: "-",
+          trim: true,
+        },
+        patientPrice: {
+          type: String,
+          default: "-",
+          trim: true,
+        },
+      },
+    ],
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Admin",

@@ -56,6 +56,11 @@ exports.addSample = async (req, res) => {
             referenceRange: cleanValue(referenceRange),
             labPrice: cleanValue(labPrice),
             patientPrice: cleanValue(patientPrice),
+            doctorPricing: Array.isArray(req.body.doctorPricing) ? req.body.doctorPricing.map(dp => ({
+                doctorId: dp.doctorId,
+                labPrice: cleanValue(dp.labPrice),
+                patientPrice: cleanValue(dp.patientPrice)
+            })) : [],
             createdBy: req.user.id
         });
 
@@ -101,6 +106,13 @@ exports.updateSample = async (req, res) => {
         if (referenceRange !== undefined) updateData.referenceRange = cleanValue(referenceRange);
         if (labPrice !== undefined) updateData.labPrice = cleanValue(labPrice);
         if (patientPrice !== undefined) updateData.patientPrice = cleanValue(patientPrice);
+        if (req.body.doctorPricing !== undefined && Array.isArray(req.body.doctorPricing)) {
+            updateData.doctorPricing = req.body.doctorPricing.map(dp => ({
+                doctorId: dp.doctorId,
+                labPrice: cleanValue(dp.labPrice),
+                patientPrice: cleanValue(dp.patientPrice)
+            }));
+        }
 
         const sample = await Sample.findByIdAndUpdate(
             req.params.id,
@@ -113,6 +125,54 @@ exports.updateSample = async (req, res) => {
         }
 
         res.status(200).json({ success: true, data: sample });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// @desc    Update doctor pricing for a sample
+// @route   PUT /api/admin/samples/:id/doctor-pricing
+exports.updateSampleDoctorPricing = async (req, res) => {
+    try {
+        const { doctorId, labPrice, patientPrice } = req.body;
+        if (!doctorId) {
+            return res.status(400).json({ success: false, message: "Doctor ID is required" });
+        }
+
+        const sample = await Sample.findById(req.params.id);
+        if (!sample) {
+            return res.status(404).json({ success: false, message: "Sample not found" });
+        }
+
+        if (!Array.isArray(sample.doctorPricing)) {
+            sample.doctorPricing = [];
+        }
+
+        const existingIdx = sample.doctorPricing.findIndex(
+            (dp) => String(dp.doctorId) === String(doctorId)
+        );
+
+        const cleanLab = cleanValue(labPrice);
+        const cleanPatient = cleanValue(patientPrice);
+
+        if (existingIdx > -1) {
+            sample.doctorPricing[existingIdx].labPrice = cleanLab;
+            sample.doctorPricing[existingIdx].patientPrice = cleanPatient;
+        } else {
+            sample.doctorPricing.push({
+                doctorId,
+                labPrice: cleanLab,
+                patientPrice: cleanPatient
+            });
+        }
+
+        await sample.save();
+
+        res.status(200).json({
+            success: true,
+            data: sample,
+            message: "Doctor pricing updated successfully"
+        });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }
