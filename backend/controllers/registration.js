@@ -438,6 +438,26 @@ exports.updateRegistrationAuthorization = async (req, res) => {
                 }
               }
             }
+          } else if (inputConfig && Array.isArray(inputConfig.parameters) && inputConfig.parameters.length > 1) {
+            finalItem.inputConfigVersion = inputConfig.inputCount || inputConfig.parameters.length;
+            finalItem.configSnapshot = {
+              parameters: inputConfig.parameters || [],
+              formulas: []
+            };
+            if (!finalItem.resultValue || String(finalItem.resultValue).trim() === "") {
+              const inputParts = inputConfig.parameters
+                .map(p => {
+                  const val = item.inputValues?.[p.key];
+                  if (val !== undefined && val !== null && String(val).trim() !== "") {
+                    return `${p.name}: ${val}${p.unit && p.unit !== '-' ? ' ' + p.unit : ''}`;
+                  }
+                  return null;
+                })
+                .filter(Boolean);
+              if (inputParts.length > 0) {
+                finalItem.resultValue = inputParts.join(" | ");
+              }
+            }
           }
         }
 

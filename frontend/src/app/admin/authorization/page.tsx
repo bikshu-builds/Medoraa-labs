@@ -41,6 +41,13 @@ import { getApiUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import PathologyReportModal from "../components/PathologyReportModal";
 
+interface DynamicParamDef {
+    key: string;
+    name: string;
+    unit: string;
+    referenceRange?: string;
+}
+
 interface TestResultEntry {
     testId?: string;
     testName: string;
@@ -49,6 +56,16 @@ interface TestResultEntry {
     referenceRange: string;
     flag: "Normal" | "Abnormal" | "Critical" | "";
     notes?: string;
+    inputValues?: Record<string, string>;
+    calculatedValues?: Record<string, any>;
+    calculatedOutputs?: { key: string; name: string; value: any; unit: string; error?: string }[];
+    configSnapshot?: {
+        parameters?: DynamicParamDef[];
+        formulas?: any[];
+    };
+    category?: string;
+    organ?: string;
+    method?: string;
 }
 
 interface PatientTestRecord {
@@ -81,6 +98,7 @@ export default function AuthorizationDashboard() {
     const [selectedRecord, setSelectedRecord] = useState<PatientTestRecord | null>(null);
     const [editableResults, setEditableResults] = useState<TestResultEntry[]>([]);
     const [pendingTests, setPendingTests] = useState<TestResultEntry[]>([]);
+    const [testConfigs, setTestConfigs] = useState<Record<string, any>>({});
     const [pathologistNotes, setPathologistNotes] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [successMessage, setSuccessMessage] = useState("");
@@ -220,6 +238,23 @@ export default function AuthorizationDashboard() {
             });
             setIsEditingPatient(false);
 
+            // Fetch dynamic test configurations & formulas for this patient's tests
+            if (selectedRecord._id && selectedRecord._id !== "demo-1" && selectedRecord._id !== "demo-2") {
+                const token = localStorage.getItem("adminToken");
+                fetch(getApiUrl(`/api/admin/registrations/${selectedRecord._id}/tests-config`), {
+                    headers: { "Authorization": `Bearer ${token}` }
+                })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.success && data.data) {
+                        setTestConfigs(data.data);
+                    }
+                })
+                .catch(err => console.error("Error fetching test configs in authorization:", err));
+            } else {
+                setTestConfigs({});
+            }
+
             // Gather all tests associated with this registration
             const allTestsList: TestResultEntry[] = [];
             const seenNames = new Set<string>();
@@ -241,7 +276,10 @@ export default function AuthorizationDashboard() {
                             resultValue: "",
                             unit: "",
                             referenceRange: typeof t === "object" ? (t.referenceRange || "-") : "-",
-                            flag: "Normal" as const
+                            flag: "Normal" as const,
+                            inputValues: {},
+                            calculatedValues: {},
+                            calculatedOutputs: []
                         });
                         seenNames.add(tName.trim().toLowerCase());
                     }
@@ -249,9 +287,9 @@ export default function AuthorizationDashboard() {
             }
 
             // Only tests where the Examiner has entered results are shown in Authorization
-            const entered = allTestsList.filter(t => t.resultValue && String(t.resultValue).trim() !== "");
+            const entered = allTestsList.filter(isTestEntered);
             // Remaining tests stay pending
-            const pending = allTestsList.filter(t => !t.resultValue || String(t.resultValue).trim() === "");
+            const pending = allTestsList.filter(t => !isTestEntered(t));
 
             setEditableResults(entered);
             setPendingTests(pending);
@@ -259,6 +297,139 @@ export default function AuthorizationDashboard() {
             setSuccessMessage("");
         }
     }, [selectedRecord]);
+
+    const isTestEntered = (item: TestResultEntry) => {
+        if (!item) return false;
+        if (item.resultValue && String(item.resultValue).trim() !== "" && String(item.resultValue).trim() !== "—") return true;
+        if (item.inputValues && typeof item.inputValues === "object" && Object.values(item.inputValues).some(v => v !== undefined && v !== null && String(v).trim() !== "")) return true;
+        if (item.calculatedOutputs && Array.isArray(item.calculatedOutputs) && item.calculatedOutputs.some(co => co.value !== null && co.value !== undefined)) return true;
+        return false;
+    };
+
+    const getInputParameters = (item: TestResultEntry): DynamicParamDef[] => {
+        // 1. From saved configSnapshot if present
+        if (item.configSnapshot?.parameters && Array.isArray(item.configSnapshot.parameters) && item.configSnapshot.parameters.length > 0) {
+            return item.configSnapshot.parameters;
+        }
+        // 2. From fetched testConfigs if present
+        const testId = item.testId ? String(item.testId) : "";
+        if (testId && testConfigs[testId]?.inputConfig?.parameters && Array.isArray(testConfigs[testId].inputConfig.parameters) && testConfigs[testId].inputConfig.parameters.length > 0) {
+            return testConfigs[testId].inputConfig.parameters;
+        }
+        // 3. From inputValues keys if multiple keys exist
+        if (item.inputValues && typeof item.inputValues === "object") {
+            const keys = Object.keys(item.inputValues).filter(k => k && k !== "_id");
+            if (keys.length > 1) {
+                return keys.map((k) => ({
+                    key: k,
+                    name: k.replace(/([A-Z])/g, " $1").replace(/^./, (s) => s.toUpperCase()).trim(),
+                    unit: item.unit || "-",
+                    referenceRange: item.referenceRange || "-"
+                }));
+            }
+        }
+        return [];
+    };
+
+    const handleDynamicInputChange = async (testIndex: number, paramKey: string, val: string) => {
+        const item = editableResults[testIndex];
+        const testId = item.testId ? String(item.testId) : "";
+        const currentInputVals = { ...(item.inputValues || {}), [paramKey]: val };
+
+        // 1. Immediately update input state for seamless user typing
+        setEditableResults(prev => {
+            const copy = [...prev];
+            const params = getInputParameters(copy[testIndex]);
+            
+            // Re-generate summary for resultValue if multiple inputs
+            let summary = copy[testIndex].resultValue;
+            if (params.length > 1) {
+                const parts = params.map(p => {
+                    const v = currentInputVals[p.key];
+                    return (v !== undefined && v !== null && String(v).trim() !== "")
+                        ? `${p.name}: ${v}${p.unit && p.unit !== '-' ? ' ' + p.unit : ''}`
+                        : null;
+                }).filter(Boolean);
+                if (parts.length > 0) summary = parts.join(" | ");
+            }
+
+            copy[testIndex] = {
+                ...copy[testIndex],
+                inputValues: currentInputVals,
+                resultValue: summary
+            };
+            return copy;
+        });
+
+        // 2. If test has formulas and testId exists, trigger backend formula recalculation
+        const config = testId ? testConfigs[testId] : null;
+        if (config?.hasFormulas && selectedRecord?._id && selectedRecord._id !== "demo-1" && selectedRecord._id !== "demo-2") {
+            try {
+                const token = localStorage.getItem("adminToken");
+                const res = await fetch(getApiUrl(`/api/admin/registrations/${selectedRecord._id}/tests/${testId}/calculate`), {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${token}`
+                    },
+                    body: JSON.stringify({ inputValues: currentInputVals })
+                });
+                const data = await res.json();
+                if (data.success && data.calculatedOutputs) {
+                    setEditableResults(prev => {
+                        const copy = [...prev];
+                        const params = getInputParameters(copy[testIndex]);
+                        const inputParts = params.map(p => {
+                            const v = currentInputVals[p.key];
+                            return (v !== undefined && v !== null && String(v).trim() !== "")
+                                ? `${p.name}: ${v}${p.unit && p.unit !== '-' ? ' ' + p.unit : ''}`
+                                : null;
+                        }).filter(Boolean);
+                        const calcParts = data.calculatedOutputs
+                            .filter((co: any) => co.value !== null && co.value !== undefined && !co.error)
+                            .map((co: any) => `${co.name}: ${co.value}${co.unit && co.unit !== '-' ? ' ' + co.unit : ''}`);
+                        const combinedSummary = [...inputParts, ...calcParts].join(" | ");
+
+                        copy[testIndex] = {
+                            ...copy[testIndex],
+                            calculatedValues: data.calculatedValues,
+                            calculatedOutputs: data.calculatedOutputs,
+                            resultValue: combinedSummary || copy[testIndex].resultValue
+                        };
+                        return copy;
+                    });
+                }
+            } catch (err) {
+                console.error("Authorization recalculation error:", err);
+            }
+        }
+    };
+
+    const handleParamUnitChange = (testIndex: number, paramKey: string, newUnit: string) => {
+        setEditableResults(prev => {
+            const copy = [...prev];
+            const item = copy[testIndex];
+            const snapshot = item.configSnapshot ? { ...item.configSnapshot } : { parameters: getInputParameters(item) };
+            if (Array.isArray(snapshot.parameters)) {
+                snapshot.parameters = snapshot.parameters.map((p: any) => p.key === paramKey ? { ...p, unit: newUnit } : p);
+            }
+            copy[testIndex] = { ...item, configSnapshot: snapshot };
+            return copy;
+        });
+    };
+
+    const handleParamRangeChange = (testIndex: number, paramKey: string, newRange: string) => {
+        setEditableResults(prev => {
+            const copy = [...prev];
+            const item = copy[testIndex];
+            const snapshot = item.configSnapshot ? { ...item.configSnapshot } : { parameters: getInputParameters(item) };
+            if (Array.isArray(snapshot.parameters)) {
+                snapshot.parameters = snapshot.parameters.map((p: any) => p.key === paramKey ? { ...p, referenceRange: newRange } : p);
+            }
+            copy[testIndex] = { ...item, configSnapshot: snapshot };
+            return copy;
+        });
+    };
 
     const handleApplyPatientChanges = () => {
         if (!selectedRecord) return;
@@ -393,7 +564,7 @@ export default function AuthorizationDashboard() {
         const pendingItems = registrations.filter(r => 
             r.authorizationStatus === "PENDING" && 
             r.testResults && 
-            r.testResults.some(t => t.resultValue && t.resultValue.trim() !== "")
+            r.testResults.some(isTestEntered)
         );
         if (pendingItems.length === 0) {
             alert("No pending reports with entered test results in worklist to authorize.");
@@ -431,7 +602,7 @@ export default function AuthorizationDashboard() {
             r.registrationNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
             (r.referredBy || "").toLowerCase().includes(searchTerm.toLowerCase());
 
-        const hasEntered = r.testResults && r.testResults.some(t => t.resultValue && t.resultValue.trim() !== "");
+        const hasEntered = r.testResults && r.testResults.some(isTestEntered);
 
         if (statusFilter === "ALL") return matchesSearch;
         if (statusFilter === "PENDING") {
@@ -443,7 +614,7 @@ export default function AuthorizationDashboard() {
     const pendingCount = registrations.filter(r => 
         r.authorizationStatus === "PENDING" && 
         r.testResults && 
-        r.testResults.some(t => t.resultValue && t.resultValue.trim() !== "")
+        r.testResults.some(isTestEntered)
     ).length;
     const authorizedCount = registrations.filter(r => r.authorizationStatus === "AUTHORIZED").length;
     const flaggedCount = registrations.filter(r => r.authorizationStatus === "FLAGGED" || r.authorizationStatus === "REJECTED").length;
@@ -725,59 +896,198 @@ export default function AuthorizationDashboard() {
                             </thead>
                             <tbody className="divide-y divide-slate-100 bg-white">
                                 {editableResults.length > 0 ? (
-                                    editableResults.map((item, idx) => (
-                                        <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                                            <td className="py-3 px-3">
-                                                <input
-                                                    type="text"
-                                                    value={item.testName}
-                                                    onChange={(e) => handleResultChange(idx, "testName", e.target.value)}
-                                                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-none text-xs font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
-                                                />
-                                            </td>
+                                    editableResults.map((item, idx) => {
+                                        const params = getInputParameters(item);
+                                        const isMultiInput = params.length > 1;
 
-                                            <td className="py-3 px-3">
-                                                <input
-                                                    type="text"
-                                                    placeholder="e.g. 13.5"
-                                                    value={item.resultValue}
-                                                    onChange={(e) => handleResultChange(idx, "resultValue", e.target.value)}
-                                                    className="w-full px-3.5 py-2.5 bg-amber-50/50 border-2 border-amber-200 rounded-none text-xs font-black text-amber-950 outline-none focus:ring-1 focus:ring-amber-600 focus:border-amber-600 shadow-xs placeholder:text-amber-300"
-                                                />
-                                            </td>
+                                        if (isMultiInput) {
+                                            return (
+                                                <React.Fragment key={idx}>
+                                                    {/* Test Group Header Row */}
+                                                    <tr className="bg-slate-100/90 border-t-2 border-slate-300">
+                                                        <td colSpan={4} className="py-2.5 px-4">
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="font-black text-xs uppercase tracking-wide text-slate-900">
+                                                                    {item.testName}
+                                                                </span>
+                                                                <span className="px-2 py-0.5 bg-indigo-100 text-indigo-700 text-[10px] font-extrabold rounded-full border border-indigo-200">
+                                                                    {params.length} Input Fields
+                                                                </span>
+                                                                {item.category && item.category !== "-" && (
+                                                                    <span className="text-[10px] text-slate-500 font-semibold">
+                                                                        ({item.category})
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                        <td className="py-2.5 px-3 text-right">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleRemoveTestRow(idx)}
+                                                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                                                                title="Remove test"
+                                                            >
+                                                                <Trash2 className="w-4 h-4" />
+                                                            </button>
+                                                        </td>
+                                                    </tr>
 
-                                            <td className="py-3 px-3">
-                                                <input
-                                                    type="text"
-                                                    placeholder="e.g. mg/dL"
-                                                    value={item.unit}
-                                                    onChange={(e) => handleResultChange(idx, "unit", e.target.value)}
-                                                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-none text-xs font-semibold text-slate-800 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
-                                                />
-                                            </td>
+                                                    {/* Render each dynamic input field on its own distinct row */}
+                                                    {params.map((param, pIdx) => {
+                                                        const pVal = item.inputValues?.[param.key] ?? "";
+                                                        const pUnit = param.unit || item.unit || "-";
+                                                        const pRange = param.referenceRange || item.referenceRange || "-";
 
-                                            <td className="py-3 px-3">
-                                                <input
-                                                    type="text"
-                                                    placeholder="e.g. 70 - 100 mg/dL"
-                                                    value={item.referenceRange}
-                                                    onChange={(e) => handleResultChange(idx, "referenceRange", e.target.value)}
-                                                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-none text-xs font-semibold text-slate-700 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
-                                                />
-                                            </td>
+                                                        return (
+                                                            <tr key={`${idx}-param-${param.key || pIdx}`} className="bg-white hover:bg-slate-50/70 transition-colors border-b border-slate-100">
+                                                                <td className="py-2.5 px-4 pl-8 align-middle">
+                                                                    <div className="flex items-center gap-2">
+                                                                        <span className="text-slate-400 text-xs font-mono">↳</span>
+                                                                        <div>
+                                                                            <span className="font-bold text-xs text-slate-800">
+                                                                                {param.name || param.key}
+                                                                            </span>
+                                                                            <span className="text-[10px] text-slate-400 font-semibold ml-1.5">
+                                                                                (Input {pIdx + 1})
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                </td>
 
-                                            <td className="py-3 px-3 text-right">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleRemoveTestRow(idx)}
-                                                    className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-none transition-colors cursor-pointer"
-                                                    title="Remove parameter"
-                                                >
-                                                    <Trash2 className="w-4 h-4" />
-                                                </button>
-                                            </td>
-                                        </tr>
-                                    ))
+                                                                <td className="py-2.5 px-3 align-middle">
+                                                                    <input
+                                                                        type="text"
+                                                                        placeholder={`Enter ${param.name}`}
+                                                                        value={pVal}
+                                                                        onChange={(e) => handleDynamicInputChange(idx, param.key, e.target.value)}
+                                                                        className="w-full px-3 py-1.5 bg-amber-50/50 border-2 border-amber-200 rounded text-xs font-black text-amber-950 outline-none focus:ring-1 focus:ring-amber-600 focus:border-amber-600 shadow-xs placeholder:text-amber-300"
+                                                                    />
+                                                                </td>
+
+                                                                <td className="py-2.5 px-3 align-middle">
+                                                                    <input
+                                                                        type="text"
+                                                                        placeholder="Unit"
+                                                                        value={pUnit}
+                                                                        onChange={(e) => handleParamUnitChange(idx, param.key, e.target.value)}
+                                                                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-800 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
+                                                                    />
+                                                                </td>
+
+                                                                <td className="py-2.5 px-3 align-middle">
+                                                                    <input
+                                                                        type="text"
+                                                                        placeholder="Reference Range"
+                                                                        value={pRange}
+                                                                        onChange={(e) => handleParamRangeChange(idx, param.key, e.target.value)}
+                                                                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-700 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
+                                                                    />
+                                                                </td>
+
+                                                                <td className="py-2.5 px-3 text-right align-middle">
+                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">
+                                                                        Input
+                                                                    </span>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
+
+                                                    {/* Formula Calculated Outputs if present */}
+                                                    {Array.isArray(item.calculatedOutputs) && item.calculatedOutputs.map((calc, cIdx) => (
+                                                        <tr key={`${idx}-calc-${calc.key || cIdx}`} className="bg-indigo-50/20 hover:bg-indigo-50/40 transition-colors border-b border-indigo-100/60">
+                                                            <td className="py-2.5 px-4 pl-8 align-middle">
+                                                                <div className="flex items-center gap-2">
+                                                                    <span className="text-indigo-400 text-xs">⚡</span>
+                                                                    <span className="font-bold text-xs text-indigo-950">
+                                                                        {calc.name}
+                                                                    </span>
+                                                                    <span className="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 text-[9px] font-black uppercase rounded">
+                                                                        Calculated
+                                                                    </span>
+                                                                </div>
+                                                            </td>
+
+                                                            <td className="py-2.5 px-3 align-middle">
+                                                                <div className="px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded font-black text-xs text-indigo-900 shadow-xs">
+                                                                    {calc.value !== null && calc.value !== undefined ? String(calc.value) : "—"}
+                                                                </div>
+                                                            </td>
+
+                                                            <td className="py-2.5 px-3 align-middle text-xs font-semibold text-slate-700">
+                                                                {calc.unit || "-"}
+                                                            </td>
+
+                                                            <td className="py-2.5 px-3 align-middle text-xs font-semibold text-slate-600">
+                                                                -
+                                                            </td>
+
+                                                            <td className="py-2.5 px-3 text-right align-middle">
+                                                                <span className="text-[10px] font-black text-indigo-600 uppercase tracking-wider">
+                                                                    Auto
+                                                                </span>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </React.Fragment>
+                                            );
+                                        }
+
+                                        // Single Input / Standard Test Row
+                                        return (
+                                            <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                                                <td className="py-3 px-3">
+                                                    <input
+                                                        type="text"
+                                                        value={item.testName || ""}
+                                                        onChange={(e) => handleResultChange(idx, "testName", e.target.value)}
+                                                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded text-xs font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
+                                                    />
+                                                </td>
+
+                                                <td className="py-3 px-3">
+                                                    <input
+                                                        type="text"
+                                                        placeholder="e.g. 13.5"
+                                                        value={item.resultValue || ""}
+                                                        onChange={(e) => handleResultChange(idx, "resultValue", e.target.value)}
+                                                        className="w-full px-3.5 py-2.5 bg-amber-50/50 border-2 border-amber-200 rounded text-xs font-black text-amber-950 outline-none focus:ring-1 focus:ring-amber-600 focus:border-amber-600 shadow-xs placeholder:text-amber-300"
+                                                    />
+                                                </td>
+
+                                                <td className="py-3 px-3">
+                                                    <input
+                                                        type="text"
+                                                        placeholder="e.g. mg/dL"
+                                                        value={item.unit || ""}
+                                                        onChange={(e) => handleResultChange(idx, "unit", e.target.value)}
+                                                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-800 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
+                                                    />
+                                                </td>
+
+                                                <td className="py-3 px-3">
+                                                    <input
+                                                        type="text"
+                                                        placeholder="e.g. 70 - 100 mg/dL"
+                                                        value={item.referenceRange || ""}
+                                                        onChange={(e) => handleResultChange(idx, "referenceRange", e.target.value)}
+                                                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-700 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
+                                                    />
+                                                </td>
+
+                                                <td className="py-3 px-3 text-right">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRemoveTestRow(idx)}
+                                                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                                                        title="Remove parameter"
+                                                    >
+                                                        <Trash2 className="w-4 h-4" />
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
                                 ) : (
                                     <tr>
                                         <td colSpan={5} className="py-10 text-center bg-slate-50/70 text-slate-500">

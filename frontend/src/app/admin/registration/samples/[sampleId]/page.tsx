@@ -26,6 +26,7 @@ interface ParameterRow {
   key: string;
   name: string;
   unit: string;
+  referenceRange: string;
   isKeyCustomized?: boolean;
 }
 
@@ -71,7 +72,7 @@ export default function SampleInputConfigPage() {
   // Input Fields State
   const [inputCount, setInputCount] = useState<number>(1);
   const [parameters, setParameters] = useState<ParameterRow[]>([
-    { key: "result", name: "Result", unit: "-", isKeyCustomized: false },
+    { key: "result", name: "Result", unit: "-", referenceRange: "-", isKeyCustomized: false },
   ]);
 
   // Formulas State
@@ -124,12 +125,13 @@ export default function SampleInputConfigPage() {
               key: p.key || "",
               name: p.name || "",
               unit: p.unit || "-",
+              referenceRange: p.referenceRange || "-",
               isKeyCustomized: true,
             }))
           );
           setInputCount(rawParams.length);
         } else {
-          setParameters([{ key: "result", name: "Result", unit: "-", isKeyCustomized: false }]);
+          setParameters([{ key: "result", name: "Result", unit: "-", referenceRange: "-", isKeyCustomized: false }]);
           setInputCount(1);
         }
       }
@@ -187,6 +189,7 @@ export default function SampleInputConfigPage() {
             name: defaultName,
             key: toCamelCaseKey(defaultName, i, "param"),
             unit: "-",
+            referenceRange: "-",
             isKeyCustomized: false,
           });
         }
@@ -234,6 +237,14 @@ export default function SampleInputConfigPage() {
     setParameters((prev) => {
       const updated = [...prev];
       updated[index] = { ...updated[index], unit: newUnit };
+      return updated;
+    });
+  };
+
+  const handleInputReferenceRangeChange = (index: number, newRange: string) => {
+    setParameters((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], referenceRange: newRange };
       return updated;
     });
   };
@@ -400,6 +411,7 @@ export default function SampleInputConfigPage() {
             key: p.key.trim(),
             name: p.name.trim(),
             unit: p.unit.trim() || "-",
+            referenceRange: (p.referenceRange || "").trim() || "-",
           })),
         }),
       });
@@ -681,8 +693,11 @@ export default function SampleInputConfigPage() {
                     <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-64">
                       Variable Key *
                     </th>
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-48">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-40">
                       Unit
+                    </th>
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-52">
+                      Reference Range
                     </th>
                     <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest text-center w-20">
                       Action
@@ -719,6 +734,15 @@ export default function SampleInputConfigPage() {
                           value={param.unit}
                           onChange={(e) => handleInputUnitChange(index, e.target.value)}
                           placeholder="e.g. mg/dL, U/L, -"
+                          className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-all placeholder:text-slate-400"
+                        />
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <input
+                          type="text"
+                          value={param.referenceRange || ""}
+                          onChange={(e) => handleInputReferenceRangeChange(index, e.target.value)}
+                          placeholder="e.g. 70 - 110, < 200, -"
                           className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-all placeholder:text-slate-400"
                         />
                       </td>

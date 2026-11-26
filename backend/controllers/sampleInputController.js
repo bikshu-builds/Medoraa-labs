@@ -90,6 +90,10 @@ exports.getSampleInputConfig = async (req, res) => {
               key: "result",
               name: "Result",
               unit: sample.units && sample.units !== "-" ? sample.units : "-",
+              referenceRange:
+                sample.referenceRange && sample.referenceRange !== "-"
+                  ? sample.referenceRange
+                  : "-",
             },
           ],
         },
@@ -194,6 +198,10 @@ exports.saveSampleInputConfig = async (req, res) => {
         key,
         name,
         unit: param.unit && String(param.unit).trim() !== "" ? String(param.unit).trim() : "-",
+        referenceRange:
+          param.referenceRange && String(param.referenceRange).trim() !== ""
+            ? String(param.referenceRange).trim()
+            : "-",
       });
     }
 

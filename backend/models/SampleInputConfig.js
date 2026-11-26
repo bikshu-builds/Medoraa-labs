@@ -17,6 +17,11 @@ const parameterSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    referenceRange: {
+      type: String,
+      default: "",
+      trim: true,
+    },
   },
   { _id: false }
 );

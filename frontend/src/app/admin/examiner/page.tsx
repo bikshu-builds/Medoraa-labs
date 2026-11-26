@@ -72,6 +72,7 @@ interface ParameterDef {
     key: string;
     name: string;
     unit: string;
+    referenceRange?: string;
 }
 
 interface FormulaDef {
@@ -127,11 +128,11 @@ const parsePrice = (price: any): number => {
 };
 
 // Safe helper to extract the actual test name from a Sample object
-// Note: In the database/catalog schema, the field is `testName` (with fallbacks to sampleName/name)
+// Note: In the database/catalog schema, the field is `testName` (with fallbacks to sampleName/name/test_name)
 const getSampleTestName = (s: any): string => {
     if (!s) return "";
     if (typeof s === "string") return s.trim();
-    return (s.testName || s.sampleName || s.name || s.sampleTestName || s.title || "").trim();
+    return (s.testName || s.test_name || s.sampleName || s.name || s.sampleTestName || s.title || "").trim();
 };
 
 export default function ExaminerDashboard() {
@@ -689,6 +690,9 @@ export default function ExaminerDashboard() {
         setExpandedTestIndex(newIdx); // auto-expand new test
         setActiveSearchIndex(newIdx); // focus search
         recalculateBilling(newResults);
+        if (availableSamples.length === 0) {
+            fetchAvailableSamples();
+        }
     };
 
     const handleRemoveTest = (removeIdx: number) => {
@@ -712,8 +716,9 @@ export default function ExaminerDashboard() {
     };
 
     const getFilteredSamples = (typedQuery: string) => {
-        // Collect all available samples + any tests from current patient record
-        const samplePool = [...availableSamples];
+        // Collect all available samples + any tests from current patient record (both tests and testResults)
+        const samplePool: any[] = [...availableSamples];
+
         if (selectedRecord && Array.isArray(selectedRecord.tests)) {
             selectedRecord.tests.forEach((t: any) => {
                 const tName = getSampleTestName(t);
@@ -723,46 +728,77 @@ export default function ExaminerDashboard() {
             });
         }
 
-        const q = (typedQuery || "").trim().toLowerCase();
-        if (!q) {
-            return samplePool.slice(0, 15);
+        if (selectedRecord && Array.isArray(selectedRecord.testResults)) {
+            selectedRecord.testResults.forEach((tr: any) => {
+                const trName = getSampleTestName(tr);
+                if (trName && !samplePool.some(s => getSampleTestName(s).toLowerCase() === trName.toLowerCase())) {
+                    samplePool.push({
+                        _id: tr.testId || tr._id || `tr-${trName}`,
+                        testName: trName,
+                        category: tr.category || "",
+                        organ: tr.organ || "",
+                        units: tr.unit || "",
+                        referenceRange: tr.referenceRange || "-",
+                        patientPrice: tr.patientPrice || 0
+                    });
+                }
+            });
         }
 
-        // STRICTLY match by test name (testName / sampleName) ONLY — do not consider category!
-        const startsWith = samplePool.filter(s =>
+        // Filter out any entries that don't have a valid test name so we never show category-only items
+        const validPool = samplePool.filter(s => Boolean(getSampleTestName(s)));
+        const q = (typedQuery || "").trim().toLowerCase();
+
+        if (!q) {
+            return validPool.slice(0, 30);
+        }
+
+        // Helper to normalize strings (remove non-alphanumeric for slashes/hyphens/spaces)
+        const normalize = (str: string) => str.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const cleanQ = normalize(q);
+
+        // 1. Exact match on test name
+        const exact = validPool.filter(s => getSampleTestName(s).toLowerCase() === q);
+
+        // 2. Starts with query
+        const startsWith = validPool.filter(s =>
+            getSampleTestName(s).toLowerCase() !== q &&
             getSampleTestName(s).toLowerCase().startsWith(q)
         );
-        const contains = samplePool.filter(s =>
+
+        // 3. Contains query
+        const contains = validPool.filter(s =>
             !getSampleTestName(s).toLowerCase().startsWith(q) &&
             getSampleTestName(s).toLowerCase().includes(q)
         );
-        let matches = [...startsWith, ...contains];
 
-        // Normalized matching (ignoring slashes, hyphens, and whitespace)
-        if (matches.length === 0) {
-            const cleanQ = q.replace(/[^a-z0-9]/g, "");
-            if (cleanQ.length > 1) {
-                const normMatches = samplePool.filter(s => {
-                    const cleanName = getSampleTestName(s).toLowerCase().replace(/[^a-z0-9]/g, "");
-                    return cleanName.includes(cleanQ);
-                });
-                matches = normMatches;
-            }
+        // 4. Normalized match (handles "24 Hrs Urine Albumin/Creatinine Ratio" vs "24 hrs urine albumin / creatinine ratio")
+        const normalized = validPool.filter(s => {
+            const sClean = normalize(getSampleTestName(s));
+            return sClean.length > 0 && cleanQ.length > 0 &&
+                (sClean.includes(cleanQ) || cleanQ.includes(sClean)) &&
+                !exact.includes(s) && !startsWith.includes(s) && !contains.includes(s);
+        });
+
+        // 5. Word boundary match
+        const words = q.split(/[\s/,-]+/).filter(w => w.length > 1);
+        const wordMatches = words.length > 0
+            ? validPool.filter(s => {
+                const sName = getSampleTestName(s).toLowerCase();
+                return words.some(w => sName.includes(w)) &&
+                    !exact.includes(s) && !startsWith.includes(s) && !contains.includes(s) && !normalized.includes(s);
+            })
+            : [];
+
+        const combined = [...exact, ...startsWith, ...contains, ...normalized, ...wordMatches];
+
+        // If nothing matched (e.g. user clicked into an existing test name to browse/change it),
+        // fallback to displaying all valid tests so user can pick any test name
+        if (combined.length === 0) {
+            return validPool.slice(0, 30);
         }
 
-        // Word boundary match
-        if (matches.length === 0 && q.length > 2) {
-            const words = q.split(/[\s/,-]+/).filter(w => w.length > 1);
-            if (words.length > 0) {
-                const wordMatches = samplePool.filter(s => {
-                    const sName = getSampleTestName(s).toLowerCase();
-                    return words.some(w => sName.includes(w));
-                });
-                matches = wordMatches;
-            }
-        }
-
-        return matches.slice(0, 20);
+        return combined.slice(0, 30);
     };
 
     const handleDynamicInputChange = async (testIndex: number, paramKey: string, val: string) => {
@@ -1356,7 +1392,12 @@ export default function ExaminerDashboard() {
                                                             placeholder="Type test name (e.g. Lipid, Glucose, CBC)..."
                                                             value={item.testName || ""}
                                                             onChange={(e) => handleTestNameChange(idx, e.target.value)}
-                                                            onFocus={() => setActiveSearchIndex(idx)}
+                                                            onFocus={() => {
+                                                                setActiveSearchIndex(idx);
+                                                                if (availableSamples.length === 0) {
+                                                                    fetchAvailableSamples();
+                                                                }
+                                                            }}
                                                             onKeyDown={(e) => {
                                                                 if (e.key === "Enter" && filteredSamples.length > 0) {
                                                                     e.preventDefault();
@@ -1557,6 +1598,12 @@ export default function ExaminerDashboard() {
                                                                                             onChange={(e) => handleDynamicInputChange(idx, param.key, e.target.value)}
                                                                                             className="w-full px-3 py-1.5 bg-white border border-slate-200 font-black text-xs text-slate-900 outline-none focus:ring-2 focus:ring-blue-500 rounded"
                                                                                         />
+                                                                                        {param.referenceRange && param.referenceRange !== "-" && (
+                                                                                            <div className="text-[10px] font-semibold text-slate-500 flex items-center justify-between pt-0.5">
+                                                                                                <span>Ref Range:</span>
+                                                                                                <span className="font-mono text-slate-700">{param.referenceRange}</span>
+                                                                                            </div>
+                                                                                        )}
                                                                                     </div>
                                                                                 );
                                                                             })}
