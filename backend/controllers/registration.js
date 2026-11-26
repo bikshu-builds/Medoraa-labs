@@ -217,7 +217,7 @@ exports.updateRegistrationTests = async (req, res) => {
       req.params.id,
       updateData,
       { new: true },
-    ).populate("tests");
+    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
 
     if (!registration) {
       return res
@@ -272,7 +272,7 @@ exports.updateRegistrationPayment = async (req, res) => {
       paymentNotes,
     } = req.body;
 
-    const registration = await PatientRegistration.findById(req.params.id).populate("tests");
+    const registration = await PatientRegistration.findById(req.params.id).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
     if (!registration) {
       return res.status(404).json({ success: false, message: "Registration record not found" });
     }
@@ -471,7 +471,7 @@ exports.updateRegistrationAuthorization = async (req, res) => {
       req.params.id,
       updateData,
       { new: true },
-    ).populate("tests");
+    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
 
     if (!registration) {
       return res
@@ -743,7 +743,7 @@ exports.transferRegistrationSample = async (req, res) => {
         },
       },
       { new: true },
-    ).populate("tests");
+    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
 
     if (!registration) {
       return res
@@ -770,7 +770,7 @@ exports.downloadTransferLabelPDF = async (req, res) => {
 
     const registration = await PatientRegistration.findById(
       req.params.id,
-    ).populate("tests");
+    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
 
     if (!registration) {
       return res
@@ -828,7 +828,7 @@ exports.downloadReceiptPDF = async (req, res) => {
 
     const registration = await PatientRegistration.findById(
       req.params.id,
-    ).populate("tests");
+    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
 
     if (!registration) {
       return res
@@ -876,7 +876,7 @@ exports.downloadReportHTML = async (req, res) => {
 
     const registration = await PatientRegistration.findById(
       req.params.id,
-    ).populate("tests");
+    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
 
     if (!registration) {
       return res
@@ -904,7 +904,7 @@ exports.downloadReceiptHTML = async (req, res) => {
 
     const registration = await PatientRegistration.findById(
       req.params.id,
-    ).populate("tests");
+    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
 
     if (!registration) {
       return res
@@ -933,7 +933,7 @@ exports.downloadBottleLabelHTML = async (req, res) => {
 
     const registration = await PatientRegistration.findById(
       req.params.id,
-    ).populate("tests");
+    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
 
     if (!registration) {
       return res

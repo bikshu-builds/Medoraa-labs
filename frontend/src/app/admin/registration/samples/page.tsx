@@ -20,6 +20,19 @@ import {
 import * as XLSX from "xlsx";
 import ManageInputFieldsModal from "@/app/admin/components/ManageInputFieldsModal";
 
+interface DoctorPricingItem {
+    doctorId: string;
+    labPrice?: string;
+    patientPrice?: string;
+}
+
+interface DoctorItem {
+    _id: string;
+    doctorName: string;
+    doctorCode?: string;
+    isActive?: boolean;
+}
+
 interface SampleItem {
     _id: string;
     slno: string;
@@ -34,6 +47,7 @@ interface SampleItem {
     referenceRange: string;
     labPrice: string;
     patientPrice: string;
+    doctorPricing?: DoctorPricingItem[];
     createdBy?: {
         name: string;
         email: string;
@@ -58,6 +72,8 @@ export default function SamplesDirectoryPage() {
     
     // User role state
     const [userRole, setUserRole] = useState<string>("registration");
+    const [doctors, setDoctors] = useState<DoctorItem[]>([]);
+    const [doctorPricingForm, setDoctorPricingForm] = useState<{ [doctorId: string]: { labPrice: string; patientPrice: string } }>({});
 
     // Form inputs state
     const [slno, setSlno] = useState("");
@@ -81,6 +97,70 @@ export default function SamplesDirectoryPage() {
         setTimeout(() => setToast(null), 4000);
     };
 
+    const loadDoctors = async () => {
+        try {
+            const token = localStorage.getItem("adminToken");
+            const res = await fetch(getApiUrl("/api/admin/doctors"), {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (data.success && Array.isArray(data.data)) {
+                setDoctors(data.data.filter((d: any) => d.isActive !== false));
+            }
+        } catch (err) {
+            console.error("Error loading doctors:", err);
+        }
+    };
+
+    const handleUpdateDoctorPricing = async (
+        sampleId: string,
+        doctorId: string,
+        labPriceVal: string,
+        patientPriceVal: string
+    ) => {
+        setSamples((prev) =>
+            prev.map((s) => {
+                if (s._id !== sampleId) return s;
+                const currentPricing = Array.isArray(s.doctorPricing) ? [...s.doctorPricing] : [];
+                const idx = currentPricing.findIndex((dp) => String(dp.doctorId) === String(doctorId));
+                const entry = {
+                    doctorId,
+                    labPrice: labPriceVal.trim() || "-",
+                    patientPrice: patientPriceVal.trim() || "-"
+                };
+                if (idx > -1) {
+                    currentPricing[idx] = entry;
+                } else {
+                    currentPricing.push(entry);
+                }
+                return { ...s, doctorPricing: currentPricing };
+            })
+        );
+
+        try {
+            const token = localStorage.getItem("adminToken");
+            const res = await fetch(getApiUrl(`/api/admin/samples/${sampleId}/doctor-pricing`), {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    doctorId,
+                    labPrice: labPriceVal.trim(),
+                    patientPrice: patientPriceVal.trim()
+                })
+            });
+            const data = await res.json();
+            if (!data.success) {
+                showToast("error", data.message || "Failed to save doctor pricing");
+            }
+        } catch (err) {
+            console.error("Error saving doctor pricing:", err);
+            showToast("error", "Error saving doctor pricing");
+        }
+    };
+
     const loadSamples = async () => {
         setLoading(true);
         try {
@@ -94,6 +174,7 @@ export default function SamplesDirectoryPage() {
             } else {
                 showToast("error", data.message || "Failed to fetch samples");
             }
+            loadDoctors();
         } catch (err: any) {
             console.error("Error loading samples:", err);
             showToast("error", "Error connecting to server");
@@ -104,6 +185,7 @@ export default function SamplesDirectoryPage() {
 
     useEffect(() => {
         loadSamples();
+        loadDoctors();
         
         // Fetch user role
         const storedUser = localStorage.getItem("adminUser");
@@ -132,6 +214,7 @@ export default function SamplesDirectoryPage() {
         setReferenceRange("");
         setLabPrice("");
         setPatientPrice("");
+        setDoctorPricingForm({});
     };
 
     const handleOpenAdd = () => {
@@ -154,6 +237,17 @@ export default function SamplesDirectoryPage() {
         setReferenceRange(sample.referenceRange || "");
         setLabPrice(sample.labPrice || "");
         setPatientPrice(sample.patientPrice || "");
+        const initDocPricing: { [doctorId: string]: { labPrice: string; patientPrice: string } } = {};
+        (sample.doctorPricing || []).forEach((dp) => {
+            const docId = typeof dp.doctorId === "object" ? (dp.doctorId as any)._id : dp.doctorId;
+            if (docId) {
+                initDocPricing[docId] = {
+                    labPrice: dp.labPrice && dp.labPrice !== "-" ? dp.labPrice : "",
+                    patientPrice: dp.patientPrice && dp.patientPrice !== "-" ? dp.patientPrice : ""
+                };
+            }
+        });
+        setDoctorPricingForm(initDocPricing);
         setIsFormOpen(true);
     };
 
@@ -238,7 +332,12 @@ export default function SamplesDirectoryPage() {
                     units,
                     referenceRange,
                     labPrice,
-                    patientPrice
+                    patientPrice,
+                    doctorPricing: doctors.map((d) => ({
+                        doctorId: d._id,
+                        labPrice: doctorPricingForm[d._id]?.labPrice?.trim() || "-",
+                        patientPrice: doctorPricingForm[d._id]?.patientPrice?.trim() || "-"
+                    }))
                 })
             });
 
@@ -1017,6 +1116,25 @@ export default function SamplesDirectoryPage() {
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Reference Range</th>
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Lab Price</th>
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Patient Price</th>
+                                {doctors.map((doc) => (
+                                    <th
+                                        key={doc._id}
+                                        className="py-3 px-3 text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider text-center min-w-[200px] border-l border-slate-200 dark:border-slate-800 bg-slate-100/60 dark:bg-slate-800/40"
+                                    >
+                                        <div className="flex items-center justify-center gap-1.5 text-blue-700 dark:text-blue-300 font-extrabold truncate max-w-[190px] mx-auto" title={doc.doctorName}>
+                                            <span className="truncate">{doc.doctorName}</span>
+                                            {doc.doctorCode && (
+                                                <span className="text-[8px] font-mono px-1 py-0.2 bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 rounded shrink-0">
+                                                    {doc.doctorCode}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-1 mt-1 text-[8.5px] font-bold text-slate-500 dark:text-slate-400">
+                                            <span className="text-right pr-2">Lab Price (₹)</span>
+                                            <span className="text-left pl-2 border-l border-slate-300 dark:border-slate-700">Patient Cost (₹)</span>
+                                        </div>
+                                    </th>
+                                ))}
                                 {userRole === "admin" && (
                                     <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest text-center w-24">Actions</th>
                                 )}
@@ -1025,7 +1143,7 @@ export default function SamplesDirectoryPage() {
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {loading ? (
                                 <tr>
-                                    <td colSpan={userRole === "admin" ? 13 : 12} className="py-12 text-center">
+                                    <td colSpan={(userRole === "admin" ? 13 : 12) + doctors.length} className="py-12 text-center">
                                         <div className="flex flex-col items-center justify-center gap-3">
                                             <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
                                             <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">Loading Samples Catalog...</span>
@@ -1055,6 +1173,27 @@ export default function SamplesDirectoryPage() {
                                         <td className="py-3.5 px-4 text-xs font-black text-slate-800 dark:text-slate-300">
                                             {sample.patientPrice !== "-" ? `₹${sample.patientPrice}` : "-"}
                                         </td>
+                                        {doctors.map((doc) => {
+                                            const pricing = (sample.doctorPricing || []).find((dp) => {
+                                                const docId = typeof dp.doctorId === "object" ? (dp.doctorId as any)._id : dp.doctorId;
+                                                return String(docId) === String(doc._id);
+                                            });
+                                            return (
+                                                <td
+                                                    key={doc._id}
+                                                    className="py-2.5 px-3 text-xs border-l border-slate-100 dark:border-slate-800/80 bg-slate-50/20 dark:bg-slate-900/20"
+                                                >
+                                                    <DoctorPriceInputs
+                                                        sampleId={sample._id}
+                                                        doctorId={doc._id}
+                                                        initialLabPrice={pricing?.labPrice && pricing.labPrice !== "-" ? pricing.labPrice : ""}
+                                                        initialPatientPrice={pricing?.patientPrice && pricing.patientPrice !== "-" ? pricing.patientPrice : ""}
+                                                        onSave={handleUpdateDoctorPricing}
+                                                        disabled={userRole !== "admin"}
+                                                    />
+                                                </td>
+                                            );
+                                        })}
                                         {userRole === "admin" && (
                                             <td className="py-3.5 px-4 text-xs text-center">
                                                 <div className="flex items-center justify-center gap-1.5">
@@ -1079,7 +1218,7 @@ export default function SamplesDirectoryPage() {
                                 ))
                             ) : (
                                 <tr>
-                                    <td colSpan={userRole === "admin" ? 13 : 12} className="py-16 text-center">
+                                    <td colSpan={(userRole === "admin" ? 13 : 12) + doctors.length} className="py-16 text-center">
                                         <div className="flex flex-col items-center justify-center gap-3">
                                             <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400">
                                                 <FileSpreadsheet className="w-6 h-6" />
@@ -1263,6 +1402,69 @@ export default function SamplesDirectoryPage() {
                                     </div>
                                 </div>
 
+                                {doctors.length > 0 && (
+                                    <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+                                        <div className="flex items-center justify-between">
+                                            <label className="text-[10px] font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                                                Doctor Specific Rates (Referral Module)
+                                            </label>
+                                            <span className="text-[9px] text-slate-400 font-semibold">
+                                                Overrides standard price for patients referred by this doctor
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto p-1 custom-scrollbar">
+                                            {doctors.map((doc) => (
+                                                <div key={doc._id} className="p-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700/80 flex flex-col gap-1.5">
+                                                    <div className="flex items-center justify-between">
+                                                        <span className="text-xs font-black text-slate-850 dark:text-white truncate" title={doc.doctorName}>
+                                                            {doc.doctorName}
+                                                        </span>
+                                                        {doc.doctorCode && (
+                                                            <span className="text-[8px] font-mono font-bold text-blue-600 dark:text-blue-400 px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/30 rounded">
+                                                                {doc.doctorCode}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <div className="grid grid-cols-2 gap-2">
+                                                        <div>
+                                                            <span className="text-[9px] text-slate-400 font-bold block mb-0.5">Lab Price (₹)</span>
+                                                            <input
+                                                                type="text"
+                                                                placeholder="e.g. 150"
+                                                                value={doctorPricingForm[doc._id]?.labPrice || ""}
+                                                                onChange={(e) => setDoctorPricingForm((prev) => ({
+                                                                    ...prev,
+                                                                    [doc._id]: {
+                                                                        labPrice: e.target.value,
+                                                                        patientPrice: prev[doc._id]?.patientPrice || ""
+                                                                    }
+                                                                }))}
+                                                                className="w-full px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold focus:ring-1 focus:ring-blue-500 outline-none"
+                                                            />
+                                                        </div>
+                                                        <div>
+                                                            <span className="text-[9px] text-slate-400 font-bold block mb-0.5">Patient Cost (₹)</span>
+                                                            <input
+                                                                type="text"
+                                                                placeholder="e.g. 200"
+                                                                value={doctorPricingForm[doc._id]?.patientPrice || ""}
+                                                                onChange={(e) => setDoctorPricingForm((prev) => ({
+                                                                    ...prev,
+                                                                    [doc._id]: {
+                                                                        labPrice: prev[doc._id]?.labPrice || "",
+                                                                        patientPrice: e.target.value
+                                                                    }
+                                                                }))}
+                                                                className="w-full px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-blue-600 dark:text-blue-400 focus:ring-1 focus:ring-blue-500 outline-none"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
                             </div>
 
                             {/* Modal Actions */}
@@ -1298,6 +1500,86 @@ export default function SamplesDirectoryPage() {
                 isOpen={isManageInputsOpen}
                 onClose={() => setIsManageInputsOpen(false)}
             />
+        </div>
+    );
+}
+
+
+function DoctorPriceInputs({
+    sampleId,
+    doctorId,
+    initialLabPrice,
+    initialPatientPrice,
+    onSave,
+    disabled
+}: {
+    sampleId: string;
+    doctorId: string;
+    initialLabPrice: string;
+    initialPatientPrice: string;
+    onSave: (sampleId: string, doctorId: string, lab: string, patient: string) => Promise<void>;
+    disabled?: boolean;
+}) {
+    const [lab, setLab] = useState(initialLabPrice);
+    const [patient, setPatient] = useState(initialPatientPrice);
+    const [isSaved, setIsSaved] = useState(false);
+
+    useEffect(() => {
+        setLab(initialLabPrice);
+        setPatient(initialPatientPrice);
+    }, [initialLabPrice, initialPatientPrice]);
+
+    const handleBlur = () => {
+        if (lab !== initialLabPrice || patient !== initialPatientPrice) {
+            onSave(sampleId, doctorId, lab, patient);
+            setIsSaved(true);
+            setTimeout(() => setIsSaved(false), 2000);
+        }
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === "Enter") {
+            (e.target as HTMLInputElement).blur();
+        }
+    };
+
+    if (disabled) {
+        return (
+            <div className="grid grid-cols-2 gap-1 text-[11px] font-semibold text-center text-slate-650 dark:text-slate-350">
+                <span>{lab ? `₹${lab}` : "-"}</span>
+                <span className="border-l border-slate-200 dark:border-slate-700">{patient ? `₹${patient}` : "-"}</span>
+            </div>
+        );
+    }
+
+    return (
+        <div className="flex items-center gap-1.5 justify-center relative">
+            <input
+                type="text"
+                placeholder="Lab ₹"
+                value={lab}
+                onChange={(e) => setLab(e.target.value)}
+                onBlur={handleBlur}
+                onKeyDown={handleKeyDown}
+                className="w-16 px-1.5 py-1 text-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-[11px] font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500 outline-none transition-all placeholder:text-[9.5px] placeholder:font-normal placeholder:text-slate-400"
+                title="Lab Price for this doctor"
+            />
+            <span className="text-slate-300 dark:text-slate-700 font-bold">|</span>
+            <input
+                type="text"
+                placeholder="Patient ₹"
+                value={patient}
+                onChange={(e) => setPatient(e.target.value)}
+                onBlur={handleBlur}
+                onKeyDown={handleKeyDown}
+                className="w-16 px-1.5 py-1 text-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-[11px] font-black text-blue-600 dark:text-blue-400 focus:ring-1 focus:ring-blue-500 outline-none transition-all placeholder:text-[9.5px] placeholder:font-normal placeholder:text-slate-400"
+                title="Patient Cost for this doctor"
+            />
+            {isSaved && (
+                <span className="absolute -top-3.5 right-0 text-[8.5px] font-black text-emerald-600 bg-emerald-50 dark:bg-emerald-950/80 px-1 py-0.2 rounded border border-emerald-200/50 shadow-sm animate-in fade-in">
+                    Saved
+                </span>
+            )}
         </div>
     );
 }

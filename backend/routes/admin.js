@@ -35,6 +35,7 @@ const {
     getSamples,
     addSample,
     updateSample,
+    updateSampleDoctorPricing,
     deleteSample,
     deleteAllSamples,
     importSamples
@@ -85,6 +86,7 @@ router.put("/registrations/:id/transfer-sample", transferRegistrationSample);
 router.get("/samples", getSamples);
 router.post("/samples", addSample);
 router.put("/samples/:id", updateSample);
+router.put("/samples/:id/doctor-pricing", updateSampleDoctorPricing);
 router.delete("/samples", deleteAllSamples);
 router.delete("/samples/:id", deleteSample);
 router.post("/samples/import", importSamples);
