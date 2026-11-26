@@ -40,6 +40,16 @@ const {
     deleteAllSamples,
     importSamples
 } = require("../controllers/sample");
+
+// Profiles Directory Routes
+const {
+    getProfiles,
+    getProfileById,
+    createProfile,
+    updateProfile,
+    updateProfileDoctorPricing,
+    deleteProfile
+} = require("../controllers/profile");
 const {
     getSettings,
     uploadQrCode,
@@ -90,6 +100,14 @@ router.put("/samples/:id/doctor-pricing", updateSampleDoctorPricing);
 router.delete("/samples", deleteAllSamples);
 router.delete("/samples/:id", deleteSample);
 router.post("/samples/import", importSamples);
+
+// Profiles Directory Routes
+router.get("/profiles", getProfiles);
+router.get("/profiles/:id", getProfileById);
+router.post("/profiles", createProfile);
+router.put("/profiles/:id", updateProfile);
+router.put("/profiles/:id/doctor-pricing", updateProfileDoctorPricing);
+router.delete("/profiles/:id", deleteProfile);
 
 // Settings & Configuration Routes
 router.get("/settings", getSettings);

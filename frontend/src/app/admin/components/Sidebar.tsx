@@ -86,7 +86,8 @@ const Sidebar: React.FC = () => {
     setIsMounted(true);
     if (
       pathname === "/admin/registration" ||
-      pathname === "/admin/registration/samples"
+      pathname === "/admin/registration/samples" ||
+      pathname === "/admin/profiles"
     ) {
       setOpenDropdowns((prev) => ({ ...prev, Registrations: true }));
     }
@@ -135,6 +136,11 @@ const Sidebar: React.FC = () => {
               name: "Patient Registration",
               icon: UserPlus,
               path: "/registration",
+            },
+            {
+              name: "Profiles",
+              icon: PackageCheck,
+              path: "/admin/profiles",
             },
             {
               name: "Samples",

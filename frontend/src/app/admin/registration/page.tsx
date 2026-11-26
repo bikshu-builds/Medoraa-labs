@@ -43,6 +43,8 @@ import {
   SlidersHorizontal,
   Trash2,
   Tag,
+  Layers,
+  PackageCheck,
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { printPdfDirect } from "@/lib/pdfPrinter";
@@ -717,6 +719,88 @@ const PatientRegistrationForm: React.FC = () => {
     return !isNaN(defP) ? defP : 0;
   };
 
+  // Profile states & pricing
+  const [availableProfiles, setAvailableProfiles] = useState<any[]>([]);
+  const [selectedProfileIds, setSelectedProfileIds] = useState<string[]>([]);
+  const [activeCatalogTab, setActiveCatalogTab] = useState<"tests" | "profiles">("tests");
+
+  const getEffectiveProfilePrice = (profile: any, doctorObj?: any) => {
+    const activeDoc = doctorObj !== undefined ? doctorObj : getSelectedDoctorRecord();
+    if (activeDoc && profile?.doctorPricing && Array.isArray(profile.doctorPricing)) {
+      const entry = profile.doctorPricing.find((dp: any) => {
+        const docId = typeof dp.doctorId === "object" ? dp.doctorId?._id : dp.doctorId;
+        return String(docId) === String(activeDoc._id);
+      });
+      if (entry && entry.patientPrice && entry.patientPrice !== "-" && String(entry.patientPrice).trim() !== "") {
+        const parsed = parseFloat(entry.patientPrice);
+        if (!isNaN(parsed) && parsed >= 0) {
+          return parsed;
+        }
+      }
+    }
+    const defP = parseFloat(profile.patientPrice);
+    return !isNaN(defP) ? defP : 0;
+  };
+
+  const calculateCurrentSubtotal = (doctorObj?: any) => {
+    const activeDoc = doctorObj !== undefined ? doctorObj : getSelectedDoctorRecord();
+    const profileTestsSet = new Set<string>();
+    availableProfiles
+      .filter((p) => selectedProfileIds.includes(p._id))
+      .forEach((p) => {
+        (p.tests || []).forEach((t: any) => {
+          const tid = typeof t === "object" ? t._id : t;
+          if (tid) profileTestsSet.add(String(tid));
+        });
+      });
+
+    const profilesTotal = availableProfiles
+      .filter((p) => selectedProfileIds.includes(p._id))
+      .reduce((sum, p) => sum + getEffectiveProfilePrice(p, activeDoc), 0);
+
+    const standaloneTestsTotal = availableSamples
+      .filter((s) => selectedTestIds.includes(s._id) && !profileTestsSet.has(String(s._id)))
+      .reduce((sum, s) => sum + getEffectivePatientPrice(s, activeDoc), 0);
+
+    return profilesTotal + standaloneTestsTotal;
+  };
+
+  const toggleProfileSelection = (profile: any) => {
+    const profileId = profile._id;
+    const isCurrentlySelected = selectedProfileIds.includes(profileId);
+    const profileTestIds = (profile.tests || [])
+      .map((t: any) => (typeof t === "object" ? t._id : t))
+      .filter(Boolean);
+
+    if (isCurrentlySelected) {
+      const nextProfileIds = selectedProfileIds.filter((id) => id !== profileId);
+      setSelectedProfileIds(nextProfileIds);
+
+      // Remaining tests from other selected profiles
+      const remainingSelectedProfiles = availableProfiles.filter(
+        (p) => nextProfileIds.includes(p._id)
+      );
+      const remainingProfileTestIds = new Set<string>();
+      remainingSelectedProfiles.forEach((p) => {
+        (p.tests || []).forEach((t: any) => {
+          const tid = typeof t === "object" ? t._id : t;
+          if (tid) remainingProfileTestIds.add(String(tid));
+        });
+      });
+
+      setSelectedTestIds((prev) =>
+        prev.filter((id) => remainingProfileTestIds.has(String(id)) || !profileTestIds.map(String).includes(String(id)))
+      );
+    } else {
+      setSelectedProfileIds((prev) => [...prev, profileId]);
+      setSelectedTestIds((prev) => {
+        const set = new Set(prev);
+        profileTestIds.forEach((tid: string) => set.add(String(tid)));
+        return Array.from(set);
+      });
+    }
+  };
+
   // Test selection states
   const [showTestSelection, setShowTestSelection] = useState(false);
   const [showContainerModal, setShowContainerModal] = useState(false);
@@ -840,15 +924,24 @@ const PatientRegistrationForm: React.FC = () => {
     setIsLoadingSamples(true);
     try {
       const token = localStorage.getItem("adminToken");
-      const res = await fetch(getApiUrl("/api/admin/samples"), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const [res, pRes] = await Promise.all([
+        fetch(getApiUrl("/api/admin/samples"), {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch(getApiUrl("/api/admin/profiles"), {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ]);
       const data = await res.json();
       if (data.success) {
         setAvailableSamples(data.data);
       }
+      const pData = await pRes.json();
+      if (pData.success && Array.isArray(pData.data)) {
+        setAvailableProfiles(pData.data.filter((p: any) => p.isActive !== false));
+      }
     } catch (err) {
-      console.error("Failed to load samples for selection", err);
+      console.error("Failed to load samples or profiles for selection", err);
     } finally {
       setIsLoadingSamples(false);
     }
@@ -876,9 +969,7 @@ const PatientRegistrationForm: React.FC = () => {
     try {
       const token = localStorage.getItem("adminToken");
       const activeDoc = getSelectedDoctorRecord();
-      const subtotal = availableSamples
-        .filter((s) => selectedTestIds.includes(s._id))
-        .reduce((sum, s) => sum + getEffectivePatientPrice(s, activeDoc), 0);
+      const subtotal = calculateCurrentSubtotal(activeDoc);
       const rawDiscount = parseFloat(discountVal) || 0;
       const calculatedDiscount = (subtotal * rawDiscount) / 100;
       const finalDiscount = Math.min(subtotal, Math.max(0, calculatedDiscount));
@@ -909,6 +1000,7 @@ const PatientRegistrationForm: React.FC = () => {
           },
           body: JSON.stringify({
             testIds: selectedTestIds,
+            profileIds: selectedProfileIds,
             subtotal,
             discount: finalDiscount,
             discountType,
@@ -1691,6 +1783,8 @@ const PatientRegistrationForm: React.FC = () => {
     setSavedRecord(null);
     setIsExistingPatientLoaded(false);
     setSelectedTestIds([]);
+    setSelectedProfileIds([]);
+    setActiveCatalogTab("tests");
     setDiscountVal("0");
     setDiscountType("percentage");
     setPaymentMethod("Cash");
@@ -1719,6 +1813,8 @@ const PatientRegistrationForm: React.FC = () => {
     setIsSaving(true);
     setTriggerPrintOnComplete(printOnSuccess);
     setSelectedTestIds([]);
+    setSelectedProfileIds([]);
+    setActiveCatalogTab("tests");
     try {
       const token = localStorage.getItem("adminToken");
 
@@ -2069,17 +2165,53 @@ const PatientRegistrationForm: React.FC = () => {
         <div className="-mx-8 -my-8 print:hidden animate-in fade-in duration-300">
           <div className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 w-full overflow-hidden flex flex-col h-screen">
             {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800 shrink-0">
+            <div className="flex items-center justify-between px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-100 dark:border-slate-800 shrink-0 flex-wrap gap-3">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
                   <Activity className="w-5 h-5 text-blue-600" />
-                  Select Tests / Samples for {savedRecord.patientName}
+                  Select Tests / Packages for {savedRecord.patientName}
                 </h3>
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
                   Registration No: {savedRecord.registrationNumber} | Referrer:{" "}
                   {savedRecord.referredBy}
                 </p>
               </div>
+
+              {/* Catalog Tabs: Individual Tests vs Profiles / Packages */}
+              <div className="flex items-center gap-1 bg-slate-200/80 dark:bg-slate-800 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setActiveCatalogTab("tests")}
+                  className={cn(
+                    "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer",
+                    activeCatalogTab === "tests"
+                      ? "bg-white dark:bg-slate-700 text-blue-600 dark:text-white shadow-xs"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                  )}
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>Individual Tests ({availableSamples.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveCatalogTab("profiles")}
+                  className={cn(
+                    "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer",
+                    activeCatalogTab === "profiles"
+                      ? "bg-white dark:bg-slate-700 text-blue-600 dark:text-white shadow-xs"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                  )}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Profiles & Packages ({availableProfiles.length})</span>
+                  {selectedProfileIds.length > 0 && (
+                    <span className="px-1.5 py-0.2 bg-blue-600 text-white rounded-full text-[9px] font-black">
+                      {selectedProfileIds.length}
+                    </span>
+                  )}
+                </button>
+              </div>
+
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -2107,8 +2239,9 @@ const PatientRegistrationForm: React.FC = () => {
             {/* Content Area */}
             <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0">
               {/* Left Sidebar: Categories / Organs */}
-              <div className="w-full lg:w-52 bg-slate-50 dark:bg-slate-950/40 border-b lg:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 flex flex-col shrink-0">
-                <div className="p-3 border-b border-slate-100 dark:border-slate-800 space-y-2">
+              {activeCatalogTab === "tests" && (
+                <div className="w-full lg:w-52 bg-slate-50 dark:bg-slate-950/40 border-b lg:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 flex flex-col shrink-0">
+                  <div className="p-3 border-b border-slate-100 dark:border-slate-800 space-y-2">
                   <div className="flex bg-slate-200/60 dark:bg-slate-800/80 p-0.5 rounded-lg border border-slate-200/40 dark:border-slate-700/50">
                     <button
                       onClick={() => {
@@ -2230,6 +2363,7 @@ const PatientRegistrationForm: React.FC = () => {
                     })}
                 </div>
               </div>
+              )}
 
               {/* Middle Content: Test Catalog Grid */}
               <div className="flex-1 flex flex-col min-w-0">
@@ -2239,7 +2373,11 @@ const PatientRegistrationForm: React.FC = () => {
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                     <input
                       type="text"
-                      placeholder="Search test names, organ, method or container..."
+                      placeholder={
+                        activeCatalogTab === "tests"
+                          ? "Search test names, organ, method or container..."
+                          : "Search profile packages, clinical tags, or bundled tests..."
+                      }
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-all font-medium text-slate-800 dark:text-slate-100"
@@ -2247,7 +2385,7 @@ const PatientRegistrationForm: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Tests Grid list */}
+                {/* Catalog Grid list: Tests vs Profiles */}
                 <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-slate-900/30">
                   {isLoadingSamples ? (
                     <div className="flex flex-col items-center justify-center h-full gap-2">
@@ -2256,7 +2394,140 @@ const PatientRegistrationForm: React.FC = () => {
                         Loading Catalog...
                       </span>
                     </div>
-                  ) : availableSamples.filter((sample) => {
+                  ) : activeCatalogTab === "profiles" ? (
+                    availableProfiles.filter((profile) => {
+                      const q = searchQuery.toLowerCase().trim();
+                      const nameMatch = (profile.profileName || "").toLowerCase().includes(q);
+                      const codeMatch = (profile.code || "").toLowerCase().includes(q);
+                      const testMatch = Array.isArray(profile.tests)
+                        ? profile.tests.some((t: any) => ((typeof t === "object" ? t.testName : t) || "").toLowerCase().includes(q))
+                        : false;
+                      return !q || nameMatch || codeMatch || testMatch;
+                    }).length === 0 ? (
+                      <div className="flex flex-col items-center justify-center h-full text-center p-6">
+                        <Layers className="w-10 h-10 text-slate-300 mb-2" />
+                        <p className="text-xs font-bold text-slate-500">
+                          No profiles found matching search criteria.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {availableProfiles
+                          .filter((profile) => {
+                            const q = searchQuery.toLowerCase().trim();
+                            const nameMatch = (profile.profileName || "").toLowerCase().includes(q);
+                            const codeMatch = (profile.code || "").toLowerCase().includes(q);
+                            const testMatch = Array.isArray(profile.tests)
+                              ? profile.tests.some((t: any) => ((typeof t === "object" ? t.testName : t) || "").toLowerCase().includes(q))
+                              : false;
+                            return !q || nameMatch || codeMatch || testMatch;
+                          })
+                          .map((profile) => {
+                            const isSelected = selectedProfileIds.includes(profile._id);
+                            const activeDoc = getSelectedDoctorRecord();
+                            const effectivePrice = getEffectiveProfilePrice(profile, activeDoc);
+                            const hasCustomRate = activeDoc && (profile.doctorPricing || []).some(
+                              (dp: any) => {
+                                const docId = typeof dp.doctorId === "object" ? dp.doctorId?._id : dp.doctorId;
+                                return String(docId) === String(activeDoc._id) &&
+                                  dp.patientPrice && dp.patientPrice !== "-" && String(dp.patientPrice).trim() !== "";
+                              }
+                            );
+                            const testsCount = Array.isArray(profile.tests) ? profile.tests.length : 0;
+
+                            return (
+                              <div
+                                key={profile._id}
+                                onClick={() => toggleProfileSelection(profile)}
+                                className={cn(
+                                  "p-4 bg-white dark:bg-slate-900 border rounded-2xl cursor-pointer hover:shadow-md transition-all flex justify-between items-start gap-4 select-none group relative overflow-hidden",
+                                  isSelected
+                                    ? "border-blue-500 ring-2 ring-blue-500/10 dark:bg-slate-900"
+                                    : "border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"
+                                )}
+                              >
+                                <div className="space-y-1.5 flex-1 min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 text-[8px] font-black uppercase tracking-wider rounded border border-blue-100/50 dark:border-blue-900/50 flex items-center gap-1">
+                                      <Layers className="w-3 h-3" />
+                                      Profile Package
+                                    </span>
+                                    {profile.code && (
+                                      <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[8px] font-black uppercase rounded">
+                                        {profile.code}
+                                      </span>
+                                    )}
+                                    <span className="px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[8px] font-black rounded border border-emerald-200/50 dark:border-emerald-800">
+                                      {testsCount} {testsCount === 1 ? "Test" : "Tests"}
+                                    </span>
+                                  </div>
+
+                                  <h4 className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight truncate">
+                                    {profile.profileName}
+                                  </h4>
+
+                                  {profile.description && (
+                                    <p className="text-[10px] text-slate-400 font-medium line-clamp-1">
+                                      {profile.description}
+                                    </p>
+                                  )}
+
+                                  {Array.isArray(profile.tests) && profile.tests.length > 0 && (
+                                    <div className="flex flex-wrap gap-1 pt-0.5 max-h-12 overflow-hidden">
+                                      {profile.tests.slice(0, 5).map((t: any, idx: number) => {
+                                        const tName = typeof t === "object" ? t.testName : t;
+                                        return (
+                                          <span
+                                            key={idx}
+                                            className="px-1.5 py-0.2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-350 text-[8.5px] font-bold rounded truncate max-w-[120px]"
+                                          >
+                                            {tName}
+                                          </span>
+                                        );
+                                      })}
+                                      {profile.tests.length > 5 && (
+                                        <span className="px-1 py-0.2 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[8px] font-bold rounded">
+                                          +{profile.tests.length - 5} more
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="text-right shrink-0 flex flex-col items-end justify-between h-full min-h-[50px]">
+                                  <div className="flex flex-col items-end">
+                                    <span className="text-xs font-black text-slate-900 dark:text-white">
+                                      ₹{effectivePrice}
+                                    </span>
+                                    {hasCustomRate ? (
+                                      <span className="text-[8px] font-extrabold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-1 py-0.2 rounded border border-blue-200/50 mt-0.5">
+                                        Dr. Rate
+                                      </span>
+                                    ) : (
+                                      <span className="text-[8px] font-bold text-slate-400 mt-0.5">
+                                        Standard
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div
+                                    className={cn(
+                                      "w-4 h-4 rounded-full border flex items-center justify-center transition-all mt-2",
+                                      isSelected
+                                        ? "bg-blue-600 border-blue-600 text-white"
+                                        : "border-slate-300 dark:border-slate-600 group-hover:border-blue-400"
+                                    )}
+                                  >
+                                    {isSelected && <Check className="w-2.5 h-2.5" />}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )
+                  ) : (
+                    availableSamples.filter((sample) => {
                     const matchesSearch =
                       (sample.testName || "")
                         .toLowerCase()
@@ -2389,7 +2660,8 @@ const PatientRegistrationForm: React.FC = () => {
                           );
                         })}
                     </div>
-                  )}
+                  )
+                )}
                 </div>
               </div>
 
@@ -2397,70 +2669,147 @@ const PatientRegistrationForm: React.FC = () => {
               <div className="w-full lg:w-72 h-48 lg:h-auto bg-white dark:bg-slate-950/20 border-t lg:border-t-0 lg:border-l border-slate-100 dark:border-slate-800 flex flex-col shrink-0 overflow-hidden">
                 <div className="p-4 border-b border-slate-100 dark:border-slate-800">
                   <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">
-                    Selected Investigations
+                    Selected Investigations & Packages
                   </span>
-                  <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 mt-1 uppercase truncate">
-                    {
-                      availableSamples.filter((s) =>
-                        selectedTestIds.includes(s._id),
-                      ).length
-                    }{" "}
-                    tests added
-                  </p>
+                  <div className="flex items-center gap-2 mt-1 flex-wrap">
+                    {selectedProfileIds.length > 0 && (
+                      <span className="text-[10px] font-black text-blue-600 dark:text-blue-400 uppercase">
+                        {selectedProfileIds.length} {selectedProfileIds.length === 1 ? "Package" : "Packages"}
+                      </span>
+                    )}
+                    {selectedProfileIds.length > 0 && selectedTestIds.length > 0 && (
+                      <span className="text-slate-300 dark:text-slate-700">•</span>
+                    )}
+                    <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 uppercase truncate">
+                      {selectedTestIds.length} tests added
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-                  {availableSamples.filter((s) =>
-                    selectedTestIds.includes(s._id),
-                  ).length === 0 ? (
+                  {/* Selected Profiles Section */}
+                  {selectedProfileIds.length > 0 && (
+                    <div className="space-y-1.5 pb-2.5 border-b border-slate-150 dark:border-slate-800">
+                      <span className="text-[9px] font-black text-blue-600 dark:text-blue-400 uppercase tracking-wider block">
+                        Selected Packages ({selectedProfileIds.length})
+                      </span>
+                      {availableProfiles
+                        .filter((p) => selectedProfileIds.includes(p._id))
+                        .map((p) => {
+                          const activeDoc = getSelectedDoctorRecord();
+                          const effPrice = getEffectiveProfilePrice(p, activeDoc);
+                          const hasCustomRate = activeDoc && (p.doctorPricing || []).some(
+                            (dp: any) => {
+                              const docId = typeof dp.doctorId === "object" ? dp.doctorId?._id : dp.doctorId;
+                              return String(docId) === String(activeDoc._id) &&
+                                dp.patientPrice && dp.patientPrice !== "-" && String(dp.patientPrice).trim() !== "";
+                            }
+                          );
+                          return (
+                            <div
+                              key={p._id}
+                              className="p-2.5 bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-xl flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <Layers className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                  <p className="font-extrabold text-blue-900 dark:text-blue-100 truncate uppercase text-[11px]">
+                                    {p.profileName}
+                                  </p>
+                                </div>
+                                <p className="text-[9px] text-blue-600 dark:text-blue-400 font-bold mt-0.5">
+                                  {(p.tests || []).length} bundled tests {hasCustomRate ? "• Dr. Rate" : "• Standard"}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="font-black text-blue-900 dark:text-blue-100 text-xs">
+                                  ₹{effPrice}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleProfileSelection(p)}
+                                  className="text-blue-400 hover:text-rose-600 transition-colors p-0.5 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+
+                  {/* Individual / Bundled Tests List */}
+                  {selectedTestIds.length === 0 && selectedProfileIds.length === 0 ? (
                     <div className="flex flex-col items-center justify-center h-full text-center text-slate-400 py-12">
                       <ShoppingCart className="w-8 h-8 text-slate-300 mb-2" />
                       <p className="text-[10px] font-bold uppercase tracking-wider">
-                        No tests selected yet
+                        No tests or packages selected yet
                       </p>
                     </div>
                   ) : (
-                    availableSamples
-                      .filter((s) => selectedTestIds.includes(s._id))
-                      .map((t) => (
-                        <div
-                          key={t._id}
-                          className="p-2.5 bg-slate-50 dark:bg-slate-850/50 border border-slate-100 dark:border-slate-800 rounded-xl flex items-center justify-between gap-3 text-xs"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="font-bold text-slate-800 dark:text-slate-200 truncate uppercase tracking-tight">
-                              {t.testName}
-                            </p>
-                            <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mt-0.5 truncate">
-                              {t.category}
-                              {t.container && t.container !== "-" ? ` • ${t.container}` : ""}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="font-extrabold text-slate-900 dark:text-white">
-                              ₹{getEffectivePatientPrice(t, getSelectedDoctorRecord())}
-                            </span>
-                            <button
-                              onClick={() => toggleTestSelection(t._id)}
-                              className="text-slate-400 hover:text-rose-600 transition-colors p-0.5 cursor-pointer"
+                    (() => {
+                      const profileTestsSet = new Set<string>();
+                      availableProfiles
+                        .filter((p) => selectedProfileIds.includes(p._id))
+                        .forEach((p) => {
+                          (p.tests || []).forEach((t: any) => {
+                            const tid = typeof t === "object" ? t._id : t;
+                            if (tid) profileTestsSet.add(String(tid));
+                          });
+                        });
+
+                      return availableSamples
+                        .filter((s) => selectedTestIds.includes(s._id))
+                        .map((t) => {
+                          const isBundled = profileTestsSet.has(String(t._id));
+                          return (
+                            <div
+                              key={t._id}
+                              className={cn(
+                                "p-2.5 rounded-xl flex items-center justify-between gap-3 text-xs border transition-colors",
+                                isBundled
+                                  ? "bg-slate-50/70 dark:bg-slate-850/30 border-dashed border-slate-200 dark:border-slate-800"
+                                  : "bg-slate-50 dark:bg-slate-850/50 border-slate-100 dark:border-slate-800"
+                              )}
                             >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))
+                              <div className="min-w-0 flex-1">
+                                <p className="font-bold text-slate-800 dark:text-slate-200 truncate uppercase tracking-tight">
+                                  {t.testName}
+                                </p>
+                                <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mt-0.5 truncate">
+                                  {t.category}
+                                  {t.container && t.container !== "-" ? ` • ${t.container}` : ""}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {isBundled ? (
+                                  <span className="text-[8.5px] font-extrabold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.5 rounded border border-blue-200/50">
+                                    In Profile
+                                  </span>
+                                ) : (
+                                  <span className="font-extrabold text-slate-900 dark:text-white">
+                                    ₹{getEffectivePatientPrice(t, getSelectedDoctorRecord())}
+                                  </span>
+                                )}
+                                <button
+                                  onClick={() => toggleTestSelection(t._id)}
+                                  className="text-slate-400 hover:text-rose-600 transition-colors p-0.5 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        });
+                    })()
                   )}
                 </div>
 
                 <div className="p-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-100 dark:border-slate-800 space-y-3.5 shrink-0">
                   {(() => {
                     const activeDoc = getSelectedDoctorRecord();
-                    const subtotal = availableSamples
-                      .filter((s) => selectedTestIds.includes(s._id))
-                      .reduce(
-                        (sum, s) => sum + getEffectivePatientPrice(s, activeDoc),
-                        0,
-                      );
+                    const subtotal = calculateCurrentSubtotal(activeDoc);
                     const rawDiscount = parseFloat(discountVal) || 0;
                     const calculatedDiscount =
                       discountType === "percentage"
@@ -3906,6 +4255,11 @@ const PatientRegistrationForm: React.FC = () => {
                                       .map((t: any) => (typeof t === "object" && t._id ? t._id : null))
                                       .filter(Boolean);
                                     setSelectedTestIds(existingTestIds);
+
+                                    const existingProfileIds = (reg.profiles || [])
+                                      .map((p: any) => (typeof p === "object" && p._id ? p._id : p))
+                                      .filter(Boolean);
+                                    setSelectedProfileIds(existingProfileIds);
 
                                     // Pre-fill billing options if saved
                                     if (reg.billing) {

@@ -1,6 +1,7 @@
 "use client";
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useMemo } from "react";
 import { getApiUrl } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import {
     Plus,
     Search,
@@ -15,7 +16,11 @@ import {
     RefreshCw,
     AlertCircle,
     CheckCircle2,
-    SlidersHorizontal
+    SlidersHorizontal,
+    ChevronLeft,
+    ChevronRight,
+    ChevronDown,
+    Filter
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import ManageInputFieldsModal from "@/app/admin/components/ManageInputFieldsModal";
@@ -74,6 +79,15 @@ export default function SamplesDirectoryPage() {
     const [userRole, setUserRole] = useState<string>("registration");
     const [doctors, setDoctors] = useState<DoctorItem[]>([]);
     const [doctorPricingForm, setDoctorPricingForm] = useState<{ [doctorId: string]: { labPrice: string; patientPrice: string } }>({});
+
+    // Filtering states for Samples Module
+    const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+    const [selectedOrgan, setSelectedOrgan] = useState<string>("ALL");
+    const [selectedContainer, setSelectedContainer] = useState<string>("ALL");
+    const [selectedPricingStatus, setSelectedPricingStatus] = useState<"ALL" | "WITH_DOCTOR_RATES" | "STANDARD_ONLY">("ALL");
+
+    // Doctor Column Accordion: exclusively one doctor column open at a time (or null if all closed)
+    const [selectedDoctorColumnId, setSelectedDoctorColumnId] = useState<string | null>(null);
 
     // Form inputs state
     const [slno, setSlno] = useState("");
@@ -642,11 +656,78 @@ export default function SamplesDirectoryPage() {
         }
     };
 
-    const filteredSamples = samples.filter(sample =>
-        (sample.testName || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (sample.organ || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (sample.category || "").toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    // Dynamic lists of unique filter options
+    const categoriesList = useMemo(() => {
+        const set = new Set<string>();
+        samples.forEach(s => {
+            if (s.category && s.category !== "-") set.add(s.category.trim());
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }, [samples]);
+
+    const organsList = useMemo(() => {
+        const set = new Set<string>();
+        samples.forEach(s => {
+            if (s.organ && s.organ !== "-") set.add(s.organ.trim());
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }, [samples]);
+
+    const containersList = useMemo(() => {
+        const set = new Set<string>();
+        samples.forEach(s => {
+            if (s.container && s.container !== "-") set.add(s.container.trim());
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }, [samples]);
+
+    const filteredSamples = useMemo(() => {
+        return samples.filter(sample => {
+            const q = searchQuery.trim().toLowerCase();
+            const matchesSearch = !q || (
+                (sample.testName || "").toLowerCase().includes(q) ||
+                (sample.organ || "").toLowerCase().includes(q) ||
+                (sample.category || "").toLowerCase().includes(q) ||
+                (sample.method || "").toLowerCase().includes(q) ||
+                (sample.container || "").toLowerCase().includes(q) ||
+                (sample.sampleUsedForTest || "").toLowerCase().includes(q) ||
+                (sample.slno || "").toLowerCase().includes(q)
+            );
+
+            const matchesCategory = selectedCategory === "ALL" ||
+                (sample.category || "").toLowerCase().trim() === selectedCategory.toLowerCase().trim();
+
+            const matchesOrgan = selectedOrgan === "ALL" ||
+                (sample.organ || "").toLowerCase().trim() === selectedOrgan.toLowerCase().trim();
+
+            const matchesContainer = selectedContainer === "ALL" ||
+                (sample.container || "").toLowerCase().trim() === selectedContainer.toLowerCase().trim();
+
+            const hasDoctorRates = Array.isArray(sample.doctorPricing) && sample.doctorPricing.some(dp => 
+                (dp.labPrice && dp.labPrice !== "-") || (dp.patientPrice && dp.patientPrice !== "-")
+            );
+
+            const matchesPricingStatus = selectedPricingStatus === "ALL" ||
+                (selectedPricingStatus === "WITH_DOCTOR_RATES" && hasDoctorRates) ||
+                (selectedPricingStatus === "STANDARD_ONLY" && !hasDoctorRates);
+
+            return matchesSearch && matchesCategory && matchesOrgan && matchesContainer && matchesPricingStatus;
+        });
+    }, [samples, searchQuery, selectedCategory, selectedOrgan, selectedContainer, selectedPricingStatus]);
+
+    const hasActiveFilters = searchQuery.trim() !== "" ||
+        selectedCategory !== "ALL" ||
+        selectedOrgan !== "ALL" ||
+        selectedContainer !== "ALL" ||
+        selectedPricingStatus !== "ALL";
+
+    const resetFilters = () => {
+        setSearchQuery("");
+        setSelectedCategory("ALL");
+        setSelectedOrgan("ALL");
+        setSelectedContainer("ALL");
+        setSelectedPricingStatus("ALL");
+    };
 
     // Staging Preview UI
     if (isImportMode) {
@@ -1077,25 +1158,157 @@ export default function SamplesDirectoryPage() {
                 </div>
             </div>
 
-            {/* Toolbar and list filter */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="relative w-full md:w-96">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                    <input
-                        type="text"
-                        placeholder="Search by test name, organ, or category..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full pl-10 pr-4 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold focus:ring-2 focus:ring-slate-900 focus:border-slate-900 dark:focus:ring-blue-500 outline-none transition-all"
-                    />
+            {/* Toolbar: Search, Filters & Doctor Column Selector */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800/80 rounded-2xl p-3 sm:p-4 shadow-sm space-y-2.5">
+                <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
+                    {/* Search bar - Never shrinks below comfortable width */}
+                    <div className="relative w-full md:w-80 lg:w-96 shrink-0">
+                        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                        <input
+                            type="text"
+                            placeholder="Search tests, organ, method, container..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            className="w-full pl-10 pr-9 py-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all shadow-xs"
+                        />
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                onClick={() => setSearchQuery("")}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded cursor-pointer"
+                                title="Clear search"
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        )}
+                    </div>
+
+                    {/* Filter Pills Group */}
+                    <div className="flex flex-wrap items-center gap-2">
+                        {/* Category Dropdown Pill */}
+                        <div className="relative">
+                            <select
+                                value={selectedCategory}
+                                onChange={(e) => setSelectedCategory(e.target.value)}
+                                className={cn(
+                                    "pl-3 pr-7 py-2 text-xs font-bold rounded-xl border transition-all appearance-none cursor-pointer outline-none focus:ring-2 focus:ring-blue-500",
+                                    selectedCategory !== "ALL"
+                                        ? "bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800 font-extrabold"
+                                        : "bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                )}
+                            >
+                                <option value="ALL">Category: All ({samples.length})</option>
+                                {categoriesList.map(cat => (
+                                    <option key={cat} value={cat}>Category: {cat}</option>
+                                ))}
+                            </select>
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+
+                        {/* Organ Dropdown Pill */}
+                        <div className="relative">
+                            <select
+                                value={selectedOrgan}
+                                onChange={(e) => setSelectedOrgan(e.target.value)}
+                                className={cn(
+                                    "pl-3 pr-7 py-2 text-xs font-bold rounded-xl border transition-all appearance-none cursor-pointer outline-none focus:ring-2 focus:ring-blue-500",
+                                    selectedOrgan !== "ALL"
+                                        ? "bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800 font-extrabold"
+                                        : "bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                )}
+                            >
+                                <option value="ALL">Organ: All</option>
+                                {organsList.map(org => (
+                                    <option key={org} value={org}>Organ: {org}</option>
+                                ))}
+                            </select>
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+
+                        {/* Container Dropdown Pill */}
+                        {containersList.length > 0 && (
+                            <div className="relative hidden xl:block">
+                                <select
+                                    value={selectedContainer}
+                                    onChange={(e) => setSelectedContainer(e.target.value)}
+                                    className={cn(
+                                        "pl-3 pr-7 py-2 text-xs font-bold rounded-xl border transition-all appearance-none cursor-pointer outline-none focus:ring-2 focus:ring-blue-500",
+                                        selectedContainer !== "ALL"
+                                            ? "bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800 font-extrabold"
+                                            : "bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    )}
+                                >
+                                    <option value="ALL">Container: All</option>
+                                    {containersList.map(cnt => (
+                                        <option key={cnt} value={cnt}>Container: {cnt}</option>
+                                    ))}
+                                </select>
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            </div>
+                        )}
+
+                        {/* Doctor Column Quick Selector Pill */}
+                        {doctors.length > 0 && (
+                            <div className="relative">
+                                <select
+                                    value={selectedDoctorColumnId || ""}
+                                    onChange={(e) => setSelectedDoctorColumnId(e.target.value || null)}
+                                    className={cn(
+                                        "pl-3 pr-7 py-2 text-xs font-bold rounded-xl border transition-all appearance-none cursor-pointer outline-none focus:ring-2 focus:ring-blue-500",
+                                        selectedDoctorColumnId
+                                            ? "bg-blue-600 text-white border-blue-600 shadow-sm font-extrabold"
+                                            : "bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800 hover:bg-blue-100/70"
+                                    )}
+                                >
+                                    <option value="">Doctor Column: Collapsed</option>
+                                    {doctors.map(d => (
+                                        <option key={d._id} value={d._id}>
+                                            Doctor: {d.doctorName} {d.doctorCode ? `(${d.doctorCode})` : ""}
+                                        </option>
+                                    ))}
+                                </select>
+                                <ChevronDown className={cn(
+                                    "w-3.5 h-3.5 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none",
+                                    selectedDoctorColumnId ? "text-white" : "text-blue-500"
+                                )} />
+                            </div>
+                        )}
+
+                        {/* Refresh Button */}
+                        <button
+                            type="button"
+                            onClick={loadSamples}
+                            className="p-2 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                            title="Refresh Samples Catalog"
+                        >
+                            <RefreshCw className={cn("w-4 h-4", loading ? "animate-spin text-blue-600" : "")} />
+                        </button>
+                    </div>
                 </div>
-                <button
-                    onClick={loadSamples}
-                    className="flex items-center gap-1 px-3 py-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 text-xs font-bold cursor-pointer transition-colors"
-                >
-                    <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                    Refresh Catalog
-                </button>
+
+                {/* Sub-bar: Results summary & Active Filters */}
+                <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                            Showing <strong className="text-slate-900 dark:text-white font-extrabold">{filteredSamples.length}</strong> of {samples.length} catalog tests
+                        </span>
+
+                        {hasActiveFilters && (
+                            <button
+                                type="button"
+                                onClick={resetFilters}
+                                className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-rose-600 hover:text-rose-700 dark:text-rose-400 hover:underline cursor-pointer ml-1"
+                            >
+                                <X className="w-3 h-3" />
+                                Clear Filters
+                            </button>
+                        )}
+                    </div>
+
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium hidden md:inline">
+                        Tip: Click &apos;&lt;&apos; on any doctor column header in the table to open its rates
+                    </span>
+                </div>
             </div>
 
             {/* List Table container */}
@@ -1116,25 +1329,66 @@ export default function SamplesDirectoryPage() {
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Reference Range</th>
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Lab Price</th>
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Patient Price</th>
-                                {doctors.map((doc) => (
-                                    <th
-                                        key={doc._id}
-                                        className="py-3 px-3 text-[10px] font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider text-center min-w-[200px] border-l border-slate-200 dark:border-slate-800 bg-slate-100/60 dark:bg-slate-800/40"
-                                    >
-                                        <div className="flex items-center justify-center gap-1.5 text-blue-700 dark:text-blue-300 font-extrabold truncate max-w-[190px] mx-auto" title={doc.doctorName}>
-                                            <span className="truncate">{doc.doctorName}</span>
-                                            {doc.doctorCode && (
-                                                <span className="text-[8px] font-mono px-1 py-0.2 bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 rounded shrink-0">
-                                                    {doc.doctorCode}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-1 mt-1 text-[8.5px] font-bold text-slate-500 dark:text-slate-400">
-                                            <span className="text-right pr-2">Lab Price (₹)</span>
-                                            <span className="text-left pl-2 border-l border-slate-300 dark:border-slate-700">Patient Cost (₹)</span>
-                                        </div>
-                                    </th>
-                                ))}
+                                {doctors.map((doc) => {
+                                    const isSelected = selectedDoctorColumnId === doc._id;
+
+                                    if (isSelected) {
+                                        return (
+                                            <th
+                                                key={doc._id}
+                                                className="py-2.5 px-3 text-[10px] font-black uppercase tracking-wider text-center min-w-[220px] border-l-2 border-r-2 border-blue-500 bg-blue-50/95 dark:bg-blue-950/70 shadow-sm align-top"
+                                            >
+                                                <div className="flex items-center justify-between gap-1 mb-1.5 pb-1 border-b border-blue-200/80 dark:border-blue-800">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setSelectedDoctorColumnId(null)}
+                                                        className="p-1 px-1.5 rounded-md bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/60 dark:hover:bg-blue-800 text-blue-700 dark:text-blue-200 transition-colors cursor-pointer flex items-center gap-1 text-[9px] font-black"
+                                                        title="Click to collapse this doctor column"
+                                                    >
+                                                        <ChevronLeft className="w-3.5 h-3.5" />
+                                                        <span>Close</span>
+                                                    </button>
+                                                    <span className="px-1.5 py-0.5 bg-blue-600 text-white text-[8px] font-black rounded uppercase tracking-wider">
+                                                        Active Doctor
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center justify-center gap-1.5 text-blue-800 dark:text-blue-300 font-extrabold truncate max-w-[200px] mx-auto text-xs" title={doc.doctorName}>
+                                                    <span className="truncate">{doc.doctorName}</span>
+                                                    {doc.doctorCode && (
+                                                        <span className="text-[8px] font-mono px-1 py-0.2 bg-blue-200 dark:bg-blue-900 text-blue-900 dark:text-blue-200 rounded shrink-0">
+                                                            {doc.doctorCode}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-1 mt-1.5 text-[8.5px] font-black text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-slate-900/60 py-1 rounded border border-blue-200/50 dark:border-blue-900/50">
+                                                    <span className="text-right pr-2">Lab Price (₹)</span>
+                                                    <span className="text-left pl-2 border-l border-slate-300 dark:border-slate-700">Patient Cost (₹)</span>
+                                                </div>
+                                            </th>
+                                        );
+                                    }
+
+                                    return (
+                                        <th
+                                            key={doc._id}
+                                            className="py-2.5 px-1 text-[9px] font-black text-slate-700 dark:text-slate-300 uppercase tracking-wider text-center w-14 min-w-[56px] max-w-[56px] border-l border-slate-200 dark:border-slate-800 bg-slate-100/50 dark:bg-slate-800/40 hover:bg-blue-50/60 dark:hover:bg-blue-950/40 transition-colors align-top"
+                                        >
+                                            <div className="flex flex-col items-center justify-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedDoctorColumnId(doc._id)}
+                                                    className="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shadow-xs transition-all cursor-pointer group"
+                                                    title={`Click '<' to open & update pricing for ${doc.doctorName}`}
+                                                >
+                                                    <ChevronLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
+                                                </button>
+                                                <div className="text-[8px] font-black text-slate-600 dark:text-slate-400 truncate max-w-[50px] text-center" title={doc.doctorName}>
+                                                    {doc.doctorCode || doc.doctorName.replace("Dr. ", "").substring(0, 5)}
+                                                </div>
+                                            </div>
+                                        </th>
+                                    );
+                                })}
                                 {userRole === "admin" && (
                                     <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest text-center w-24">Actions</th>
                                 )}
@@ -1162,7 +1416,7 @@ export default function SamplesDirectoryPage() {
                                             </span>
                                         </td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.method}</td>
-                                        <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.container}</td>
+                                        <td className="py-3.5 px-4 text-xs font-semibold text-slate-650 dark:text-slate-400">{sample.container}</td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.sampleUsedForTest}</td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.reportTime}</td>
                                         <td className="py-3.5 px-4 text-xs font-bold text-blue-600 dark:text-blue-400">{sample.units || "-"}</td>
@@ -1174,23 +1428,46 @@ export default function SamplesDirectoryPage() {
                                             {sample.patientPrice !== "-" ? `₹${sample.patientPrice}` : "-"}
                                         </td>
                                         {doctors.map((doc) => {
+                                            const isSelected = selectedDoctorColumnId === doc._id;
                                             const pricing = (sample.doctorPricing || []).find((dp) => {
                                                 const docId = typeof dp.doctorId === "object" ? (dp.doctorId as any)._id : dp.doctorId;
                                                 return String(docId) === String(doc._id);
                                             });
+                                            const hasPricing = Boolean((pricing?.labPrice && pricing.labPrice !== "-") || (pricing?.patientPrice && pricing.patientPrice !== "-"));
+
+                                            if (isSelected) {
+                                                return (
+                                                    <td
+                                                        key={doc._id}
+                                                        className="py-2.5 px-3 text-xs border-l-2 border-r-2 border-blue-400 bg-blue-50/20 dark:bg-blue-950/20"
+                                                    >
+                                                        <DoctorPriceInputs
+                                                            sampleId={sample._id}
+                                                            doctorId={doc._id}
+                                                            initialLabPrice={pricing?.labPrice && pricing.labPrice !== "-" ? pricing.labPrice : ""}
+                                                            initialPatientPrice={pricing?.patientPrice && pricing.patientPrice !== "-" ? pricing.patientPrice : ""}
+                                                            onSave={handleUpdateDoctorPricing}
+                                                            disabled={userRole !== "admin"}
+                                                        />
+                                                    </td>
+                                                );
+                                            }
+
                                             return (
                                                 <td
                                                     key={doc._id}
-                                                    className="py-2.5 px-3 text-xs border-l border-slate-100 dark:border-slate-800/80 bg-slate-50/20 dark:bg-slate-900/20"
+                                                    onClick={() => userRole === "admin" && setSelectedDoctorColumnId(doc._id)}
+                                                    className="py-2 px-1 text-center border-l border-slate-100 dark:border-slate-800/80 w-14 min-w-[56px] max-w-[56px] cursor-pointer hover:bg-blue-50/50 dark:hover:bg-blue-950/30 transition-colors"
+                                                    title={userRole === "admin" ? `Click to open pricing for ${doc.doctorName}` : undefined}
                                                 >
-                                                    <DoctorPriceInputs
-                                                        sampleId={sample._id}
-                                                        doctorId={doc._id}
-                                                        initialLabPrice={pricing?.labPrice && pricing.labPrice !== "-" ? pricing.labPrice : ""}
-                                                        initialPatientPrice={pricing?.patientPrice && pricing.patientPrice !== "-" ? pricing.patientPrice : ""}
-                                                        onSave={handleUpdateDoctorPricing}
-                                                        disabled={userRole !== "admin"}
-                                                    />
+                                                    {hasPricing ? (
+                                                        <div className="flex flex-col items-center text-[10px] font-black leading-tight">
+                                                            <span className="text-slate-700 dark:text-slate-300">₹{pricing?.labPrice || "-"}</span>
+                                                            <span className="text-[9px] text-blue-600 dark:text-blue-400 font-extrabold">₹{pricing?.patientPrice || "-"}</span>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-slate-300 dark:text-slate-600 text-xs font-bold">—</span>
+                                                    )}
                                                 </td>
                                             );
                                         })}

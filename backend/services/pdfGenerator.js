@@ -557,7 +557,7 @@ function buildPathologyReportHTML(record, options = {}) {
                                 <div class="patient-card-row last-row">
                                     <div class="patient-card-cell with-divider" style="width: 50%;">
                                         <div class="meta-label">REF. BY</div>
-                                        <div class="meta-val">${(record.referredBy || "Self").replace(/\s*\(Medoraa Labs\s*\(Our Lab\)\)/gi, "").replace(/\s*\(Our Lab\)/gi, "").replace(/\s*\(Medoraa Labs\)/gi, "").trim() || "Self"}</div>
+                                        <div class="meta-val">${cleanDoctorName(record.referredBy)}</div>
                                     </div>
                                     <div class="patient-card-cell" style="width: 50%;">
                                         <div class="meta-label">SAMPLE TYPE</div>
@@ -961,6 +961,206 @@ async function generateTransferLabelPDF(record, hospitalDoc = null) {
  * @param {Object} record Patient registration document
  * @returns {Promise<Buffer>} PDF Buffer
  */
+
+/**
+ * Cleans the referredBy string to extract and display ONLY the doctor's name,
+ * removing (Ref: ...), hospital, clinic, or lab parenthetical annotations.
+ * e.g., "Dr.Harinath (Ref: DOC000008) (aksitha nursing home)" -> "Dr.Harinath"
+ */
+function cleanDoctorName(referredBy) {
+    if (!referredBy || typeof referredBy !== "string") return "Self / Walk-in";
+    const trimmed = referredBy.trim();
+    if (!trimmed || trimmed.toLowerCase() === "self" || trimmed.toLowerCase() === "walk-in") {
+        return "Self / Walk-in";
+    }
+    // Remove all parenthesized annotations like (Ref: ...), (Hospital Name), (Lab Name), etc.
+    const cleaned = trimmed.replace(/\s*\([^)]*\)/g, "").trim();
+    return cleaned || trimmed;
+}
+
+/**
+ * Resolves doctor vs standard patient price for a sample test or profile.
+ * Respects doctorPricing array populated with doctorId or doctorId as string/ObjectId.
+ */
+function resolveEntityPricing(entity, record) {
+    if (!entity) return { price: 0, isDoctorRate: false, doctorName: "", rateType: "standard" };
+    if (typeof entity === "number") return { price: entity, isDoctorRate: false, doctorName: "", rateType: "standard" };
+
+    const referredBy = (record?.referredBy || "").trim().toLowerCase();
+    const referredDoctorId = record?.doctorId ? String(record.doctorId) : "";
+
+    let matchedDocPrice = null;
+    let matchedDocName = "";
+
+    if (entity.doctorPricing && Array.isArray(entity.doctorPricing) && (referredBy || referredDoctorId)) {
+        for (const dp of entity.doctorPricing) {
+            if (!dp) continue;
+            const docObj = dp.doctorId;
+            let isMatch = false;
+
+            if (docObj && typeof docObj === "object") {
+                const docIdStr = String(docObj._id || "");
+                const docNameStr = (docObj.doctorName || "").trim().toLowerCase();
+                const docCodeStr = (docObj.doctorCode || "").trim().toLowerCase();
+
+                if (referredDoctorId && docIdStr && referredDoctorId === docIdStr) {
+                    isMatch = true;
+                } else if (docNameStr && referredBy.includes(docNameStr)) {
+                    isMatch = true;
+                } else if (docCodeStr && referredBy.includes(docCodeStr)) {
+                    isMatch = true;
+                }
+                if (isMatch) {
+                    matchedDocName = docObj.doctorName || docObj.doctorCode || "";
+                }
+            } else if (docObj) {
+                const docIdStr = String(docObj);
+                if (referredDoctorId && referredDoctorId === docIdStr) {
+                    isMatch = true;
+                }
+            }
+
+            if (isMatch) {
+                if (dp.patientPrice !== undefined && dp.patientPrice !== null && dp.patientPrice !== "") {
+                    const parsed = parseFloat(dp.patientPrice);
+                    if (!isNaN(parsed) && parsed >= 0) {
+                        matchedDocPrice = parsed;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (matchedDocPrice !== null) {
+        return {
+            price: matchedDocPrice,
+            isDoctorRate: true,
+            doctorName: matchedDocName || cleanDoctorName(record?.referredBy) || "Doctor",
+            rateType: "doctor"
+        };
+    }
+
+    const defaultPrice = parseFloat(entity.patientPrice);
+    return {
+        price: !isNaN(defaultPrice) ? defaultPrice : 0,
+        isDoctorRate: false,
+        doctorName: "",
+        rateType: "standard"
+    };
+}
+
+function getTestPatientPrice(entity, record) {
+    return resolveEntityPricing(entity, record).price;
+}
+
+function chunkItems(arr, size) {
+    if (!arr || arr.length === 0) return [];
+    const chunks = [];
+    for (let i = 0; i < arr.length; i += size) {
+        chunks.push(arr.slice(i, i + size));
+    }
+    return chunks;
+}
+
+function renderReceiptPatientCard(record, regNo, dateStr, timeStr) {
+    return `
+        <div class="patient-card">
+            <div class="patient-card-row">
+                <div class="patient-card-cell with-divider" style="width: 50%;">
+                    <div class="meta-label">REGISTRATION NO.</div>
+                    <div class="meta-val">${regNo}</div>
+                </div>
+                <div class="patient-card-cell" style="width: 50%;">
+                    <div class="meta-label">DATE &amp; TIME</div>
+                    <div class="meta-val">${dateStr} | ${timeStr}</div>
+                </div>
+            </div>
+            <div class="patient-card-row">
+                <div class="patient-card-cell with-divider" style="width: 50%;">
+                    <div class="meta-label">PATIENT NAME</div>
+                    <div class="meta-val" style="text-transform: uppercase;">${record.patientName || "N/A"}</div>
+                </div>
+                <div class="patient-card-cell" style="width: 50%;">
+                    <div class="meta-label">AGE / GENDER</div>
+                    <div class="meta-val">${record.age?.value ? `${record.age.value} ${record.age.type}` : "N/A"} / ${record.gender || "N/A"}</div>
+                </div>
+            </div>
+            <div class="patient-card-row last-row">
+                <div class="patient-card-cell with-divider" style="width: 50%;">
+                    <div class="meta-label">MOBILE NUMBER</div>
+                    <div class="meta-val">+91 ${record.mobileNumber || "N/A"}</div>
+                </div>
+                <div class="patient-card-cell" style="width: 50%;">
+                    <div class="meta-label">REFERRED BY / DOCTOR</div>
+                    <div class="meta-val" style="color: #0369a1;">${cleanDoctorName(record.referredBy)}</div>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod, barcodeSVG, regNo) {
+    return `
+        <div>
+            <!-- Billing Totals Summary -->
+            <table class="summary-table">
+                <tr>
+                    <td class="summary-label">Subtotal Amount:</td>
+                    <td class="summary-val">₹${parseFloat(subtotal).toFixed(2)}</td>
+                </tr>
+                <tr>
+                    <td class="summary-label">Discount:</td>
+                    <td class="summary-val" style="color: #16a34a;">${discount > 0 ? `- ₹${parseFloat(discount).toFixed(2)}` : `₹0.00`}</td>
+                </tr>
+                <tr class="total-row">
+                    <td class="summary-label" style="font-weight: 900; color: #0f172a;">Total Net Amount:</td>
+                    <td class="summary-val" style="font-weight: 900; font-size: 12.5px;">₹${parseFloat(totalAmount).toFixed(2)}</td>
+                </tr>
+                <tr>
+                    <td class="summary-label" style="font-weight: 800; color: #1e40af;">Amount Paid by Patient:</td>
+                    <td class="summary-val" style="font-weight: 900; color: #1e40af;">₹${parseFloat(paidAmount).toFixed(2)}</td>
+                </tr>
+                ${balanceDue > 0 ? `
+                <tr>
+                    <td class="summary-label" style="color: #dc2626; font-weight: 800;">Balance Due:</td>
+                    <td class="summary-val" style="color: #dc2626; font-weight: 900;">₹${parseFloat(balanceDue).toFixed(2)}</td>
+                </tr>
+                ` : ""}
+                <tr>
+                    <td class="summary-label">Payment Mode:</td>
+                    <td class="summary-val" style="text-transform: uppercase;">${paymentMethod}</td>
+                </tr>
+            </table>
+
+            <!-- Barcode Section -->
+            <div class="barcode-section">
+                <div class="barcode-box">
+                    ${barcodeSVG}
+                    <div class="barcode-num">* ${regNo} *</div>
+                </div>
+            </div>
+
+            <!-- Signatures -->
+            <div class="signature-section">
+                <div class="sig-box">
+                    <div class="sig-line"></div>
+                    <div>ISSUED BY DESK OPERATOR</div>
+                </div>
+                <div class="sig-box">
+                    <div class="sig-line"></div>
+                    <div>AUTHORIZED SIGNATURE</div>
+                </div>
+            </div>
+
+            <!-- Footer Disclaimer -->
+            <div class="footer-note">
+                Thank you for choosing Medoraa Labs. Please bring this receipt for sample status queries.
+            </div>
+        </div>
+    `;
+}
+
 /**
  * Builds the receipt HTML string for a given patient record (sync, no Puppeteer).
  * Shared by both the HTML preview endpoint and the PDF generator.
@@ -970,14 +1170,48 @@ async function generateTransferLabelPDF(record, hospitalDoc = null) {
 function buildReceiptHTML(record, autoPrint = false, options = {}) {
     const includeHeaderFooter = options.includeHeaderFooter !== false;
     const includeWatermark = options.watermark !== false;
-    const { headerBase64, footerBase64, logoBase64, signatureBase64 } = getLetterheadAssets();
+    const { headerBase64, footerBase64, logoBase64 } = getLetterheadAssets();
     const regNo = record.registrationNumber || record._id;
     const barcodeSVG = generateCode128SVG(regNo);
     const dateStr = record.registrationDate || new Date().toLocaleDateString("en-GB");
     const timeStr = record.registrationTime || new Date().toLocaleTimeString();
 
-    const tests = record.tests || [];
-    const computedSubtotal = tests.reduce((sum, t) => sum + getTestPatientPrice(t, record), 0);
+    // 1. Separate profiles and tests
+    const profiles = Array.isArray(record.profiles) ? record.profiles : [];
+
+    // Track tests that belong to selected profiles to avoid duplicates in standalone tests
+    const profileTestsIdSet = new Set();
+    const profileTestsNameSet = new Set();
+    profiles.forEach((p) => {
+        (p?.tests || []).forEach((t) => {
+            if (!t) return;
+            if (typeof t === "object") {
+                if (t._id) profileTestsIdSet.add(String(t._id));
+                if (t.testName) profileTestsNameSet.add(t.testName.trim().toLowerCase());
+            } else {
+                profileTestsIdSet.add(String(t));
+            }
+        });
+    });
+
+    const allTests = Array.isArray(record.tests) ? record.tests : [];
+    const standaloneTests = allTests.filter((t) => {
+        const tid = typeof t === "object" ? String(t._id || "") : String(t || "");
+        const tname = typeof t === "object" ? (t.testName || t.name || "").trim().toLowerCase() : String(t).trim().toLowerCase();
+        if (tid && profileTestsIdSet.has(tid)) return false;
+        if (tname && profileTestsNameSet.has(tname)) return false;
+        return true;
+    });
+
+    // 2. Calculate subtotal & charges
+    let computedSubtotal = 0;
+    profiles.forEach((p) => {
+        computedSubtotal += resolveEntityPricing(p, record).price;
+    });
+    standaloneTests.forEach((t) => {
+        computedSubtotal += resolveEntityPricing(t, record).price;
+    });
+
     const subtotal = (record.subtotal !== undefined && record.subtotal > 0) ? record.subtotal : computedSubtotal;
 
     let rawDiscount = record.discount || 0;
@@ -995,13 +1229,218 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
     const balanceDue = Math.max(0, totalAmount - paidAmount);
     const paymentMethod = record.paymentMethod || "Cash";
 
-    const testChunks = [];
-    if (tests.length === 0) {
-        testChunks.push([]);
+    const hasProfiles = profiles.length > 0;
+    const hasIndividualTests = standaloneTests.length > 0;
+
+    const standaloneChunks = chunkItems(standaloneTests, 6);
+    const profileChunks = chunkItems(profiles, 3);
+
+    const pages = [];
+
+    if (hasIndividualTests && hasProfiles) {
+        // HYBRID: Individual tests on Page 1 (or Pages 1..N-1), Profiles on separate Page
+        standaloneChunks.forEach((chunk, chunkIdx) => {
+            const isLastTestChunk = chunkIdx === standaloneChunks.length - 1;
+            const contentHTML = `
+                <div>
+                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr)}
+                    <div class="section-title">
+                        Prescribed Individual Investigations &amp; Charges
+                    </div>
+                    <table class="items-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 8%; text-align: center;">S.No</th>
+                                <th style="width: 52%;">Test / Parameter Name</th>
+                                <th style="width: 22%;">Category</th>
+                                <th style="width: 18%; text-align: right;">Price (₹)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${chunk.map((t, idx) => {
+                                const pricing = resolveEntityPricing(t, record);
+                                const tName = typeof t === "string" ? t : (t.testName || t.name);
+                                const tCat = (typeof t === "object" && t.category) ? t.category : "General";
+                                return `
+                                    <tr>
+                                        <td style="text-align: center; font-weight: 700;">${(chunkIdx * 6) + idx + 1}</td>
+                                        <td style="font-weight: 700;">
+                                            ${tName}
+                                            ${pricing.isDoctorRate ? `<span style="margin-left: 5px; font-size: 8.5px; background: #e0f2fe; color: #0284c7; padding: 1px 5px; border-radius: 3px; font-weight: 700;">(Dr. Rate)</span>` : ""}
+                                        </td>
+                                        <td style="text-transform: uppercase; font-size: 9.5px; color: #475569;">${tCat}</td>
+                                        <td style="text-align: right; font-weight: 800; font-family: monospace;">₹${pricing.price.toFixed(2)}</td>
+                                    </tr>
+                                `;
+                            }).join("")}
+                        </tbody>
+                    </table>
+                </div>
+                <div></div>
+            `;
+            pages.push({ contentHTML, isPageBreak: true });
+        });
+
+        // Profiles separate page(s)
+        profileChunks.forEach((pChunk, pChunkIdx) => {
+            const isLastProfilePage = pChunkIdx === profileChunks.length - 1;
+            const contentHTML = `
+                <div>
+                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr)}
+                    <div class="section-title">
+                        Prescribed Health Packages &amp; Profiles
+                    </div>
+                    <table class="items-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 8%; text-align: center;">S.No</th>
+                                <th style="width: 44%;">Profile / Package Details</th>
+                                <th style="width: 30%;">Included Tests</th>
+                                <th style="width: 18%; text-align: right;">Package Rate (₹)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${pChunk.map((p, idx) => {
+                                const pricing = resolveEntityPricing(p, record);
+                                const pName = typeof p === "string" ? p : (p.profileName || p.name || "Health Profile");
+                                const pCode = (typeof p === "object" && p.code) ? p.code : "";
+                                const includedTestNames = (typeof p === "object" && Array.isArray(p.tests))
+                                    ? p.tests.map((t) => (typeof t === "object" ? (t.testName || t.name) : String(t))).filter(Boolean)
+                                    : [];
+                                return `
+                                    <tr>
+                                        <td style="text-align: center; font-weight: 700;">${(pChunkIdx * 3) + idx + 1}</td>
+                                        <td>
+                                            <div style="font-weight: 800; font-size: 11.5px; color: #0f172a;">${pName}</div>
+                                            ${pCode ? `<div style="font-size: 9.5px; color: #64748b; font-family: monospace; margin-top: 2px;">CODE: ${pCode}</div>` : ""}
+                                        </td>
+                                        <td style="font-size: 9.5px; color: #334155; line-height: 1.35;">
+                                            ${includedTestNames.length > 0 ? includedTestNames.join(" • ") : "All panel tests included"}
+                                        </td>
+                                        <td style="text-align: right; font-weight: 800; font-size: 12px; font-family: monospace; color: #0f172a;">
+                                            ₹${pricing.price.toFixed(2)}
+                                        </td>
+                                    </tr>
+                                `;
+                            }).join("")}
+                        </tbody>
+                    </table>
+                </div>
+                ${isLastProfilePage
+                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod, barcodeSVG, regNo)
+                    : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
+                }
+            `;
+            pages.push({ contentHTML, isPageBreak: !isLastProfilePage });
+        });
+
+    } else if (hasProfiles) {
+        // ONLY profiles (no standalone tests)
+        profileChunks.forEach((pChunk, pChunkIdx) => {
+            const isLastProfilePage = pChunkIdx === profileChunks.length - 1;
+            const contentHTML = `
+                <div>
+                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr)}
+                    <div class="section-title">
+                        Prescribed Health Packages &amp; Profiles
+                    </div>
+                    <table class="items-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 8%; text-align: center;">S.No</th>
+                                <th style="width: 44%;">Profile / Package Details</th>
+                                <th style="width: 30%;">Included Tests</th>
+                                <th style="width: 18%; text-align: right;">Package Rate (₹)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${pChunk.map((p, idx) => {
+                                const pricing = resolveEntityPricing(p, record);
+                                const pName = typeof p === "string" ? p : (p.profileName || p.name || "Health Profile");
+                                const pCode = (typeof p === "object" && p.code) ? p.code : "";
+                                const includedTestNames = (typeof p === "object" && Array.isArray(p.tests))
+                                    ? p.tests.map((t) => (typeof t === "object" ? (t.testName || t.name) : String(t))).filter(Boolean)
+                                    : [];
+                                return `
+                                    <tr>
+                                        <td style="text-align: center; font-weight: 700;">${(pChunkIdx * 3) + idx + 1}</td>
+                                        <td>
+                                            <div style="font-weight: 800; font-size: 11.5px; color: #0f172a;">${pName}</div>
+                                            ${pCode ? `<div style="font-size: 9.5px; color: #64748b; font-family: monospace; margin-top: 2px;">CODE: ${pCode}</div>` : ""}
+                                        </td>
+                                        <td style="font-size: 9.5px; color: #334155; line-height: 1.35;">
+                                            ${includedTestNames.length > 0 ? includedTestNames.join(" • ") : "All panel tests included"}
+                                        </td>
+                                        <td style="text-align: right; font-weight: 800; font-size: 12px; font-family: monospace; color: #0f172a;">
+                                            ₹${pricing.price.toFixed(2)}
+                                        </td>
+                                    </tr>
+                                `;
+                            }).join("")}
+                        </tbody>
+                    </table>
+                </div>
+                ${isLastProfilePage
+                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod, barcodeSVG, regNo)
+                    : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
+                }
+            `;
+            pages.push({ contentHTML, isPageBreak: !isLastProfilePage });
+        });
+
     } else {
-        for (let i = 0; i < tests.length; i += 6) {
-            testChunks.push(tests.slice(i, i + 6));
-        }
+        // ONLY individual tests (or empty)
+        const chunks = standaloneChunks.length > 0 ? standaloneChunks : [[]];
+        chunks.forEach((chunk, chunkIdx) => {
+            const isLastPage = chunkIdx === chunks.length - 1;
+            const contentHTML = `
+                <div>
+                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr)}
+                    <div class="section-title">
+                        Prescribed Investigations &amp; Charges
+                    </div>
+                    <table class="items-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 8%; text-align: center;">S.No</th>
+                                <th style="width: 52%;">Test / Parameter Name</th>
+                                <th style="width: 22%;">Category</th>
+                                <th style="width: 18%; text-align: right;">Price (₹)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${chunk.length > 0 ? chunk.map((t, idx) => {
+                                const pricing = resolveEntityPricing(t, record);
+                                const tName = typeof t === "string" ? t : (t.testName || t.name);
+                                const tCat = (typeof t === "object" && t.category) ? t.category : "General";
+                                return `
+                                    <tr>
+                                        <td style="text-align: center; font-weight: 700;">${(chunkIdx * 6) + idx + 1}</td>
+                                        <td style="font-weight: 700;">
+                                            ${tName}
+                                            ${pricing.isDoctorRate ? `<span style="margin-left: 5px; font-size: 8.5px; background: #e0f2fe; color: #0284c7; padding: 1px 5px; border-radius: 3px; font-weight: 700;">(Dr. Rate)</span>` : ""}
+                                        </td>
+                                        <td style="text-transform: uppercase; font-size: 9.5px; color: #475569;">${tCat}</td>
+                                        <td style="text-align: right; font-weight: 800; font-family: monospace;">₹${pricing.price.toFixed(2)}</td>
+                                    </tr>
+                                `;
+                            }).join("") : `
+                                <tr>
+                                    <td colspan="4" style="text-align: center; color: #64748b; font-style: italic; padding: 12px;">
+                                        No tests selected for this registration.
+                                    </td>
+                                </tr>
+                            `}
+                        </tbody>
+                    </table>
+                </div>
+                ${isLastPage
+                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod, barcodeSVG, regNo)
+                    : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
+                }
+            `;
+            pages.push({ contentHTML, isPageBreak: !isLastPage });
+        });
     }
 
     const htmlContent = `
@@ -1121,7 +1560,6 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                 flex: 1;
                 padding: 0 32px;
             }
-            /* Clean Patient Card matching exact user reference */
             .patient-card {
                 border: 1.5px solid #cbd5e1;
                 border-radius: 8px;
@@ -1266,11 +1704,8 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
         </style>
     </head>
     <body>
-        ${testChunks.map((chunk, chunkIndex) => {
-            const isLastPage = chunkIndex === testChunks.length - 1;
-            
-            return `
-        <div class="page-wrapper ${!isLastPage ? 'page-break' : ''}">
+        ${pages.map((p) => `
+        <div class="page-wrapper ${p.isPageBreak ? 'page-break' : ''}">
 
             <!-- FULL-WIDTH HEADER BANNER -->
             ${includeHeaderFooter && headerBase64 ? `
@@ -1281,7 +1716,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             <div class="page-letterhead-clearance-top"></div>
             `}
 
-            <!-- RECEIPT BODY (No outer black border) -->
+            <!-- RECEIPT BODY -->
             <div class="receipt-body">
                 ${includeWatermark && logoBase64 ? `
                 <div class="receipt-watermark">
@@ -1290,127 +1725,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                 ` : ""}
 
                 <div class="receipt-content-inner">
-                    <div>
-                        <!-- Patient Card matching user sample image -->
-                        <div class="patient-card">
-                            <div class="patient-card-row">
-                                <div class="patient-card-cell with-divider" style="width: 50%;">
-                                    <div class="meta-label">REGISTRATION NO.</div>
-                                    <div class="meta-val">${regNo}</div>
-                                </div>
-                                <div class="patient-card-cell" style="width: 50%;">
-                                    <div class="meta-label">DATE &amp; TIME</div>
-                                    <div class="meta-val">${dateStr} | ${timeStr}</div>
-                                </div>
-                            </div>
-                            <div class="patient-card-row">
-                                <div class="patient-card-cell with-divider" style="width: 50%;">
-                                    <div class="meta-label">PATIENT NAME</div>
-                                    <div class="meta-val" style="text-transform: uppercase;">${record.patientName}</div>
-                                </div>
-                                <div class="patient-card-cell" style="width: 50%;">
-                                    <div class="meta-label">AGE / GENDER</div>
-                                    <div class="meta-val">${record.age?.value ? `${record.age.value} ${record.age.type}` : "N/A"} / ${record.gender || "N/A"}</div>
-                                </div>
-                            </div>
-                            <div class="patient-card-row last-row">
-                                <div class="patient-card-cell" style="width: 100%;">
-                                    <div class="meta-label">MOBILE NUMBER</div>
-                                    <div class="meta-val">+91 ${record.mobileNumber || "N/A"}</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Prescribed Tests / Billing Table -->
-                        <div class="section-title">
-                            Prescribed Investigations &amp; Charges
-                        </div>
-                        <table class="items-table">
-                            <thead>
-                                <tr>
-                                    <th style="width: 8%; text-align: center;">S.No</th>
-                                    <th style="width: 52%;">Test / Parameter Name</th>
-                                    <th style="width: 22%;">Category</th>
-                                    <th style="width: 18%; text-align: right;">Price (₹)</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${chunk.length > 0 ? chunk.map((t, idx) => `
-                                    <tr>
-                                        <td style="text-align: center; font-weight: 700;">${(chunkIndex * 6) + idx + 1}</td>
-                                        <td style="font-weight: 700;">${typeof t === 'string' ? t : (t.testName || t.name)}</td>
-                                        <td style="text-transform: uppercase; font-size: 9.5px; color: #475569;">${(typeof t === 'object' && t.category) ? t.category : "General"}</td>
-                                        <td style="text-align: right; font-weight: 800; font-family: monospace;">₹${getTestPatientPrice(t, record).toFixed(2)}</td>
-                                    </tr>
-                                `).join("") : `
-                                    <tr>
-                                        <td colspan="4" style="text-align: center; color: #64748b; font-style: italic; padding: 12px;">
-                                            No tests selected for this registration.
-                                        </td>
-                                    </tr>
-                                `}
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <div>
-                        ${isLastPage ? `
-                        <!-- Billing Totals Summary -->
-                        <table class="summary-table">
-                            <tr>
-                                <td class="summary-label">Subtotal Amount:</td>
-                                <td class="summary-val">₹${parseFloat(subtotal).toFixed(2)}</td>
-                            </tr>
-                            <tr>
-                                <td class="summary-label">Discount:</td>
-                                <td class="summary-val" style="color: #16a34a;">${discount > 0 ? `- ₹${parseFloat(discount).toFixed(2)}` : `₹0.00`}</td>
-                            </tr>
-                            <tr class="total-row">
-                                <td class="summary-label" style="font-weight: 900; color: #0f172a;">Total Net Amount:</td>
-                                <td class="summary-val" style="font-weight: 900; font-size: 12.5px;">₹${parseFloat(totalAmount).toFixed(2)}</td>
-                            </tr>
-                            <tr>
-                                <td class="summary-label" style="font-weight: 800; color: #1e40af;">Amount Paid by Patient:</td>
-                                <td class="summary-val" style="font-weight: 900; color: #1e40af;">₹${parseFloat(paidAmount).toFixed(2)}</td>
-                            </tr>
-                            ${balanceDue > 0 ? `
-                            <tr>
-                                <td class="summary-label" style="color: #dc2626; font-weight: 800;">Balance Due:</td>
-                                <td class="summary-val" style="color: #dc2626; font-weight: 900;">₹${parseFloat(balanceDue).toFixed(2)}</td>
-                            </tr>
-                            ` : ""}
-                            <tr>
-                                <td class="summary-label">Payment Mode:</td>
-                                <td class="summary-val" style="text-transform: uppercase;">${paymentMethod}</td>
-                            </tr>
-                        </table>
-                        ` : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`}
-
-                        <!-- Barcode Section -->
-                        <div class="barcode-section">
-                            <div class="barcode-box">
-                                ${barcodeSVG}
-                                <div class="barcode-num">* ${regNo} *</div>
-                            </div>
-                        </div>
-
-                        <!-- Signatures -->
-                        <div class="signature-section">
-                            <div class="sig-box">
-                                <div class="sig-line"></div>
-                                <div>ISSUED BY DESK OPERATOR</div>
-                            </div>
-                            <div class="sig-box">
-                                <div class="sig-line"></div>
-                                <div>AUTHORIZED SIGNATURE</div>
-                            </div>
-                        </div>
-
-                        <!-- Footer Disclaimer -->
-                        <div class="footer-note">
-                            Thank you for choosing Medoraa Labs. Please bring this receipt for sample status queries.
-                        </div>
-                    </div>
+                    ${p.contentHTML}
                 </div>
             </div>
 
@@ -1424,10 +1739,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             `}
 
         </div>
-
-
-    `;
-    }).join("")}
+        `).join("")}
         ${autoPrint ? `<script>
             window.onload = function() {
                 window.print();

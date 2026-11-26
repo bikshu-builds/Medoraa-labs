@@ -120,7 +120,11 @@ exports.getRegistrations = async (req, res) => {
     const registrations = await PatientRegistration.find()
       .sort({ createdAt: -1 })
       .populate("createdBy", "name email")
-      .populate("tests");
+      .populate("tests")
+      .populate({
+        path: "profiles",
+        populate: { path: "tests", select: "testName category organ container" },
+      });
     res.status(200).json({ success: true, data: registrations });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -133,6 +137,7 @@ exports.updateRegistrationTests = async (req, res) => {
   try {
     const {
       testIds,
+      profileIds,
       subtotal,
       discount,
       discountType,
@@ -210,6 +215,7 @@ exports.updateRegistrationTests = async (req, res) => {
       paidAmount: finalPaidAmount,
     };
 
+    if (profileIds !== undefined) updateData.profiles = profileIds;
     if (paymentMethod !== undefined) updateData.paymentMethod = paymentMethod;
     if (paymentStatus !== undefined) updateData.paymentStatus = paymentStatus;
 
@@ -217,7 +223,12 @@ exports.updateRegistrationTests = async (req, res) => {
       req.params.id,
       updateData,
       { new: true },
-    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
+    )
+      .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
+      .populate({
+        path: "profiles",
+        populate: { path: "tests", select: "testName category organ container" },
+      });
 
     if (!registration) {
       return res
@@ -272,7 +283,15 @@ exports.updateRegistrationPayment = async (req, res) => {
       paymentNotes,
     } = req.body;
 
-    const registration = await PatientRegistration.findById(req.params.id).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
+    const registration = await PatientRegistration.findById(req.params.id)
+      .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
+      .populate({
+        path: "profiles",
+        populate: [
+          { path: "tests", select: "testName category organ container patientPrice labPrice" },
+          { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+        ],
+      });
     if (!registration) {
       return res.status(404).json({ success: false, message: "Registration record not found" });
     }
@@ -768,9 +787,15 @@ exports.downloadTransferLabelPDF = async (req, res) => {
     const { generateTransferLabelPDF } = require("../services/pdfGenerator");
     const Hospital = require("../models/Hospital");
 
-    const registration = await PatientRegistration.findById(
-      req.params.id,
-    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
+    const registration = await PatientRegistration.findById(req.params.id)
+      .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
+      .populate({
+        path: "profiles",
+        populate: [
+          { path: "tests", select: "testName category organ container patientPrice labPrice" },
+          { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+        ],
+      });
 
     if (!registration) {
       return res
@@ -826,9 +851,15 @@ exports.downloadReceiptPDF = async (req, res) => {
   try {
     const { generateReceiptPDF } = require("../services/pdfGenerator");
 
-    const registration = await PatientRegistration.findById(
-      req.params.id,
-    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
+    const registration = await PatientRegistration.findById(req.params.id)
+      .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
+      .populate({
+        path: "profiles",
+        populate: [
+          { path: "tests", select: "testName category organ container patientPrice labPrice" },
+          { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+        ],
+      });
 
     if (!registration) {
       return res
@@ -874,9 +905,15 @@ exports.downloadReportHTML = async (req, res) => {
   try {
     const { buildPathologyReportHTML } = require("../services/pdfGenerator");
 
-    const registration = await PatientRegistration.findById(
-      req.params.id,
-    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
+    const registration = await PatientRegistration.findById(req.params.id)
+      .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
+      .populate({
+        path: "profiles",
+        populate: [
+          { path: "tests", select: "testName category organ container patientPrice labPrice" },
+          { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+        ],
+      });
 
     if (!registration) {
       return res
@@ -902,9 +939,15 @@ exports.downloadReceiptHTML = async (req, res) => {
   try {
     const { buildReceiptHTML } = require("../services/pdfGenerator");
 
-    const registration = await PatientRegistration.findById(
-      req.params.id,
-    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
+    const registration = await PatientRegistration.findById(req.params.id)
+      .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
+      .populate({
+        path: "profiles",
+        populate: [
+          { path: "tests", select: "testName category organ container patientPrice labPrice" },
+          { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+        ],
+      });
 
     if (!registration) {
       return res
@@ -931,9 +974,15 @@ exports.downloadBottleLabelHTML = async (req, res) => {
   try {
     const { buildBottleLabelHTML } = require("../services/pdfGenerator");
 
-    const registration = await PatientRegistration.findById(
-      req.params.id,
-    ).populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } });
+    const registration = await PatientRegistration.findById(req.params.id)
+      .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
+      .populate({
+        path: "profiles",
+        populate: [
+          { path: "tests", select: "testName category organ container patientPrice labPrice" },
+          { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+        ],
+      });
 
     if (!registration) {
       return res

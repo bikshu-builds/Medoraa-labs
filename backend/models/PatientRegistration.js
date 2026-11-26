@@ -184,6 +184,12 @@ const patientRegistrationSchema = new mongoose.Schema(
         ref: "Sample",
       },
     ],
+    profiles: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Profile",
+      },
+    ],
     testResults: [
       {
         testId: { type: mongoose.Schema.Types.ObjectId, ref: "Sample" },
