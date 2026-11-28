@@ -979,16 +979,19 @@ const PatientRegistrationForm: React.FC = () => {
           ? customPaymentMethod.trim() || "Other"
           : paymentMethod;
 
+      // If no amount is entered, default to 0 paid so it shows as full DUE (PENDING)
       const finalPaidAmount =
         paidAmountInput.trim() !== ""
           ? Math.min(totalAmount, Math.max(0, parseFloat(paidAmountInput) || 0))
-          : totalAmount;
+          : 0;
       const paymentStatus =
-        finalPaidAmount >= totalAmount
+        totalAmount === 0
           ? "PAID"
-          : finalPaidAmount > 0
-            ? "PARTIAL"
-            : "PENDING";
+          : finalPaidAmount >= totalAmount
+            ? "PAID"
+            : finalPaidAmount > 0
+              ? "PARTIAL"
+              : "PENDING";
 
       const res = await fetch(
         getApiUrl(`/api/admin/registrations/${savedRecord._id}/tests`),
@@ -2903,20 +2906,33 @@ const PatientRegistrationForm: React.FC = () => {
                           const currentPaid =
                             paidAmountInput.trim() !== ""
                               ? parseFloat(paidAmountInput) || 0
-                              : totalPayable;
+                              : 0;
                           const calculatedDue = Math.max(0, totalPayable - currentPaid);
 
                           return (
                             <div className="grid grid-cols-2 gap-2 pt-1">
                               <div className="space-y-1">
-                                <label className="text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">
-                                  Paid (₹)
-                                </label>
+                                <div className="flex items-center justify-between">
+                                  <label className="text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">
+                                    Paid (₹)
+                                  </label>
+                                  {currentPaid < totalPayable && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPaidAmountInput(String(totalPayable));
+                                      }}
+                                      className="text-[9px] font-bold text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                                    >
+                                      Pay Full
+                                    </button>
+                                  )}
+                                </div>
                                 <input
                                   type="number"
                                   min="0"
                                   max={totalPayable}
-                                  placeholder={totalPayable.toFixed(0)}
+                                  placeholder="0 (Shows Full Due)"
                                   value={paidAmountInput}
                                   onChange={(e) => setPaidAmountInput(e.target.value)}
                                   className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700/60 rounded-lg text-xs font-black text-emerald-600 dark:text-emerald-400 outline-none focus:ring-1 focus:ring-emerald-500"

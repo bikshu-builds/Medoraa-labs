@@ -27,6 +27,7 @@ interface ParameterRow {
   name: string;
   unit: string;
   referenceRange: string;
+  subCategory?: string;
   isKeyCustomized?: boolean;
 }
 
@@ -72,7 +73,7 @@ export default function SampleInputConfigPage() {
   // Input Fields State
   const [inputCount, setInputCount] = useState<number>(1);
   const [parameters, setParameters] = useState<ParameterRow[]>([
-    { key: "result", name: "Result", unit: "-", referenceRange: "-", isKeyCustomized: false },
+    { key: "result", name: "Result", unit: "-", referenceRange: "-", subCategory: "", isKeyCustomized: false },
   ]);
 
   // Formulas State
@@ -126,12 +127,13 @@ export default function SampleInputConfigPage() {
               name: p.name || "",
               unit: p.unit || "-",
               referenceRange: p.referenceRange || "-",
+              subCategory: p.subCategory || "",
               isKeyCustomized: true,
             }))
           );
           setInputCount(rawParams.length);
         } else {
-          setParameters([{ key: "result", name: "Result", unit: "-", referenceRange: "-", isKeyCustomized: false }]);
+          setParameters([{ key: "result", name: "Result", unit: "-", referenceRange: "-", subCategory: "", isKeyCustomized: false }]);
           setInputCount(1);
         }
       }
@@ -183,6 +185,8 @@ export default function SampleInputConfigPage() {
     setParameters((prev) => {
       if (target > prev.length) {
         const additions: ParameterRow[] = [];
+        // Inherit subCategory from last parameter if any
+        const lastSubCategory = prev.length > 0 ? (prev[prev.length - 1].subCategory || "") : "";
         for (let i = prev.length; i < target; i++) {
           const defaultName = i === 0 ? "Result" : `Parameter ${i + 1}`;
           additions.push({
@@ -190,6 +194,7 @@ export default function SampleInputConfigPage() {
             key: toCamelCaseKey(defaultName, i, "param"),
             unit: "-",
             referenceRange: "-",
+            subCategory: lastSubCategory,
             isKeyCustomized: false,
           });
         }
@@ -205,6 +210,34 @@ export default function SampleInputConfigPage() {
     handleInputCountChange(parameters.length + 1);
   };
 
+  const handleAddSubCategory = () => {
+    const name = window.prompt("Enter Sub-Category Heading (e.g. Microscopic Examination, Chemical Examination, A1):");
+    if (!name || !name.trim()) return;
+    const subCat = name.trim();
+    const nextIdx = parameters.length;
+    const defaultName = `Parameter ${nextIdx + 1}`;
+    setParameters((prev) => [
+      ...prev,
+      {
+        name: defaultName,
+        key: toCamelCaseKey(defaultName, nextIdx, "param"),
+        unit: "-",
+        referenceRange: "-",
+        subCategory: subCat,
+        isKeyCustomized: false,
+      },
+    ]);
+    setInputCount((prev) => prev + 1);
+  };
+
+  const handleInputSubCategoryChange = (index: number, newSubCategory: string) => {
+    setParameters((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], subCategory: newSubCategory };
+      return updated;
+    });
+  };
+
   const handleRemoveInputRow = (index: number) => {
     if (parameters.length <= 1) return;
     const updated = parameters.filter((_, i) => i !== index);
@@ -215,11 +248,11 @@ export default function SampleInputConfigPage() {
   const handleInputNameChange = (index: number, newName: string) => {
     setParameters((prev) => {
       const updated = [...prev];
-      const cur = { ...updated[index], name: newName };
-      if (!cur.isKeyCustomized) {
-        cur.key = toCamelCaseKey(newName, index, "param");
-      }
-      updated[index] = cur;
+      updated[index] = {
+        ...updated[index],
+        name: newName,
+        key: toCamelCaseKey(newName, index, "param"),
+      };
       return updated;
     });
   };
@@ -228,7 +261,7 @@ export default function SampleInputConfigPage() {
     const sanitized = newKey.replace(/[^a-zA-Z0-9_]/g, "");
     setParameters((prev) => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], key: sanitized, isKeyCustomized: true };
+      updated[index] = { ...updated[index], key: sanitized };
       return updated;
     });
   };
@@ -276,11 +309,11 @@ export default function SampleInputConfigPage() {
   const handleFormulaNameChange = (index: number, newName: string) => {
     setFormulas((prev) => {
       const updated = [...prev];
-      const cur = { ...updated[index], outputName: newName };
-      if (!cur.isKeyCustomized) {
-        cur.outputKey = toCamelCaseKey(newName, index, "calc");
-      }
-      updated[index] = cur;
+      updated[index] = {
+        ...updated[index],
+        outputName: newName,
+        outputKey: toCamelCaseKey(newName, index, "calc"),
+      };
       return updated;
     });
   };
@@ -289,7 +322,7 @@ export default function SampleInputConfigPage() {
     const sanitized = newKey.replace(/[^a-zA-Z0-9_]/g, "");
     setFormulas((prev) => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], outputKey: sanitized, isKeyCustomized: true };
+      updated[index] = { ...updated[index], outputKey: sanitized };
       return updated;
     });
   };
@@ -412,6 +445,7 @@ export default function SampleInputConfigPage() {
             name: p.name.trim(),
             unit: p.unit.trim() || "-",
             referenceRange: (p.referenceRange || "").trim() || "-",
+            subCategory: (p.subCategory || "").trim(),
           })),
         }),
       });
@@ -680,26 +714,35 @@ export default function SampleInputConfigPage() {
             </div>
 
             {/* Inputs Table */}
+            <datalist id="subCategoriesList">
+              {Array.from(new Set(parameters.map((p) => (p.subCategory || "").trim()).filter(Boolean))).map((cat, i) => (
+                <option key={i} value={cat} />
+              ))}
+            </datalist>
+
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[700px]">
+              <table className="w-full text-left border-collapse min-w-[850px]">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-16 text-center">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-14 text-center">
                       S.No
+                    </th>
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-48">
+                      Sub-Category Heading
                     </th>
                     <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
                       Input Field Name *
                     </th>
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-64">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-52">
                       Variable Key *
                     </th>
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-40">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-36">
                       Unit
                     </th>
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-52">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-48">
                       Reference Range
                     </th>
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest text-center w-20">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest text-center w-16">
                       Action
                     </th>
                   </tr>
@@ -709,6 +752,16 @@ export default function SampleInputConfigPage() {
                     <tr key={index} className="hover:bg-blue-50/30 dark:hover:bg-slate-800/30 transition-colors">
                       <td className="py-3.5 px-4 text-xs font-black text-slate-500 dark:text-slate-400 text-center">
                         {index + 1}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <input
+                          type="text"
+                          list="subCategoriesList"
+                          value={param.subCategory || ""}
+                          onChange={(e) => handleInputSubCategoryChange(index, e.target.value)}
+                          placeholder="e.g. Microscopic (or blank)"
+                          className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-indigo-700 dark:text-indigo-300 outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all placeholder:text-slate-400"
+                        />
                       </td>
                       <td className="py-3.5 px-4">
                         <input
@@ -764,15 +817,25 @@ export default function SampleInputConfigPage() {
             </div>
 
             {/* Section 1 Footer */}
-            <div className="p-4 sm:p-5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={handleAddInputRow}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-blue-50 hover:border-blue-300 dark:hover:bg-slate-700 text-blue-600 dark:text-blue-400 font-bold rounded-xl text-xs transition-all shadow-2xs cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Add Input Field
-              </button>
+            <div className="p-4 sm:p-5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleAddInputRow}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-blue-50 hover:border-blue-300 dark:hover:bg-slate-700 text-blue-600 dark:text-blue-400 font-bold rounded-xl text-xs transition-all shadow-2xs cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Input Field
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddSubCategory}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 hover:border-indigo-300 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold rounded-xl text-xs transition-all shadow-2xs cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  + Add Sub-Category (e.g. Microscopic)
+                </button>
+              </div>
 
               <span className="text-xs text-slate-500 font-bold">
                 {parameters.length} input parameter{parameters.length > 1 ? "s" : ""} configured

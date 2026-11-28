@@ -1,3 +1,5 @@
+const crypto = require("crypto");
+const { performance } = require("perf_hooks");
 const mongoose = require("mongoose");
 const PatientRegistration = require("../models/PatientRegistration");
 const Counter = require("../models/Counter");
@@ -202,8 +204,19 @@ exports.updateRegistrationTests = async (req, res) => {
       totalAmount !== undefined
         ? totalAmount
         : Math.max(0, finalSubtotal - calculatedDiscountVal);
+    // If paidAmount is not specified or blank, default to 0 so the remaining amount shows as DUE (PENDING)
     const finalPaidAmount =
-      paidAmount !== undefined ? paidAmount : finalTotalAmount;
+      paidAmount !== undefined ? paidAmount : 0;
+    const finalPaymentStatus =
+      paymentStatus !== undefined
+        ? paymentStatus
+        : finalTotalAmount === 0
+          ? "PAID"
+          : finalPaidAmount >= finalTotalAmount
+            ? "PAID"
+            : finalPaidAmount > 0
+              ? "PARTIAL"
+              : "PENDING";
 
     const updateData = {
       tests: testIds,
@@ -213,11 +226,11 @@ exports.updateRegistrationTests = async (req, res) => {
       discountType: finalDiscountType,
       totalAmount: finalTotalAmount,
       paidAmount: finalPaidAmount,
+      paymentStatus: finalPaymentStatus,
     };
 
     if (profileIds !== undefined) updateData.profiles = profileIds;
     if (paymentMethod !== undefined) updateData.paymentMethod = paymentMethod;
-    if (paymentStatus !== undefined) updateData.paymentStatus = paymentStatus;
 
     const registration = await PatientRegistration.findByIdAndUpdate(
       req.params.id,
@@ -457,7 +470,7 @@ exports.updateRegistrationAuthorization = async (req, res) => {
                 }
               }
             }
-          } else if (inputConfig && Array.isArray(inputConfig.parameters) && inputConfig.parameters.length > 1) {
+          } else if (inputConfig && Array.isArray(inputConfig.parameters) && inputConfig.parameters.length >= 1) {
             finalItem.inputConfigVersion = inputConfig.inputCount || inputConfig.parameters.length;
             finalItem.configSnapshot = {
               parameters: inputConfig.parameters || [],
@@ -655,12 +668,39 @@ exports.getRegistrationTestsConfig = async (req, res) => {
 // @desc    Download Pathology PDF Report (Authorized Only)
 // @route   GET /api/admin/registrations/:id/pdf
 exports.downloadReportPDF = async (req, res) => {
+  const isTiming = process.env.PDF_TIMING === "true";
+  const tTotalStart = isTiming ? performance.now() : 0;
+  const timing = isTiming
+    ? {
+        reqId: crypto.randomBytes(4).toString("hex"),
+        stages: {},
+        currentStage: "dbQuery",
+        browserStatus: null,
+        duplexRan: false,
+        htmlSizeKb: null,
+        pdfSizeKb: null,
+        pageCount: null,
+        failedStage: null,
+      }
+    : null;
+
   try {
-    const { generatePathologyPDF } = require("../services/pdfGenerator");
+    const { generatePathologyPDF, logPdfTimingSummary } = require("../services/pdfGenerator");
+    const tDbStart = isTiming ? performance.now() : 0;
+
     const registration = await PatientRegistration.findById(req.params.id)
       .populate("tests")
       .populate("testResults.testId");
+
+    if (timing) {
+      timing.stages.dbQuery = performance.now() - tDbStart;
+    }
+
     if (!registration) {
+      if (timing) {
+        timing.failedStage = "dbQuery (not found)";
+        logPdfTimingSummary(timing, tTotalStart);
+      }
       return res
         .status(404)
         .json({
@@ -669,8 +709,35 @@ exports.downloadReportPDF = async (req, res) => {
         });
     }
 
+    // Attach latest SampleInputConfig (with subCategory) to testResults
+    const testIds = (registration.testResults || [])
+      .map(tr => tr.testId ? (tr.testId._id || tr.testId) : null)
+      .filter(Boolean);
+
+    if (testIds.length > 0) {
+      const inputConfigs = await SampleInputConfig.find({ sampleId: { $in: testIds } }).lean();
+      const configMap = {};
+      inputConfigs.forEach(c => { configMap[String(c.sampleId)] = c; });
+      (registration.testResults || []).forEach(tr => {
+        const tid = tr.testId ? String(tr.testId._id || tr.testId) : null;
+        if (tid && configMap[tid]) {
+          tr._inputConfig = configMap[tid];
+          if (!tr.configSnapshot || !tr.configSnapshot.parameters || tr.configSnapshot.parameters.length === 0) {
+            tr.configSnapshot = {
+              parameters: configMap[tid].parameters || [],
+              formulas: []
+            };
+          }
+        }
+      });
+    }
+
     // Enforce Authorization-Only gate
     if (registration.authorizationStatus !== "AUTHORIZED") {
+      if (timing) {
+        timing.failedStage = "authorizationCheck (not authorized)";
+        logPdfTimingSummary(timing, tTotalStart);
+      }
       return res.status(403).json({
         success: false,
         message:
@@ -687,6 +754,10 @@ exports.downloadReportPDF = async (req, res) => {
       });
 
     if (!hasEnteredResults) {
+      if (timing) {
+        timing.failedStage = "resultsCheck (no results)";
+        logPdfTimingSummary(timing, tTotalStart);
+      }
       return res.status(400).json({
         success: false,
         message:
@@ -701,7 +772,11 @@ exports.downloadReportPDF = async (req, res) => {
     const autoPrint = req.query.autoprint === 'true' || req.query.print === 'true';
 
     // Generate PDF Buffer
-    const pdfBuffer = await generatePathologyPDF(registration, { includeHeaderFooter, autoPrint });
+    const pdfBuffer = await generatePathologyPDF(registration, {
+      includeHeaderFooter,
+      autoPrint,
+      _timing: timing,
+    });
 
     const baseName = `Pathology_Report_${registration.registrationNumber || registration._id}`;
     const filename = includeHeaderFooter ? `${baseName}.pdf` : `${baseName}_Letterhead.pdf`;
@@ -713,8 +788,23 @@ exports.downloadReportPDF = async (req, res) => {
     );
     res.setHeader("Content-Length", pdfBuffer.length);
 
+    if (timing) {
+      logPdfTimingSummary(timing, tTotalStart);
+    }
+
     return res.send(pdfBuffer);
   } catch (err) {
+    if (timing) {
+      if (!timing.failedStage) {
+        timing.failedStage = timing.currentStage || "unknown";
+      }
+      try {
+        const { logPdfTimingSummary } = require("../services/pdfGenerator");
+        logPdfTimingSummary(timing, tTotalStart);
+      } catch (logErr) {
+        // preserve original error
+      }
+    }
     console.error("PDF Generation Error:", err);
     return res
       .status(500)
@@ -848,8 +938,26 @@ exports.downloadTransferLabelPDF = async (req, res) => {
 // @desc    Download Patient Receipt PDF
 // @route   GET /api/admin/registrations/:id/receipt-pdf
 exports.downloadReceiptPDF = async (req, res) => {
+  const isTiming = process.env.PDF_TIMING === "true";
+  const tTotalStart = isTiming ? performance.now() : 0;
+  const timing = isTiming
+    ? {
+        reqId: crypto.randomBytes(4).toString("hex"),
+        type: "receipt",
+        stages: {},
+        currentStage: "dbQuery",
+        browserStatus: null,
+        duplexRan: false,
+        htmlSizeKb: null,
+        pdfSizeKb: null,
+        pageCount: null,
+        failedStage: null,
+      }
+    : null;
+
   try {
-    const { generateReceiptPDF } = require("../services/pdfGenerator");
+    const { generateReceiptPDF, logPdfTimingSummary } = require("../services/pdfGenerator");
+    const tDbStart = isTiming ? performance.now() : 0;
 
     const registration = await PatientRegistration.findById(req.params.id)
       .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
@@ -861,7 +969,15 @@ exports.downloadReceiptPDF = async (req, res) => {
         ],
       });
 
+    if (timing) {
+      timing.stages.dbQuery = performance.now() - tDbStart;
+    }
+
     if (!registration) {
+      if (timing) {
+        timing.failedStage = "dbQuery (not found)";
+        logPdfTimingSummary(timing, tTotalStart);
+      }
       return res
         .status(404)
         .json({
@@ -875,7 +991,11 @@ exports.downloadReceiptPDF = async (req, res) => {
 
     const autoPrint = req.query.autoprint === 'true' || req.query.print === 'true';
 
-    const pdfBuffer = await generateReceiptPDF(registration, { includeHeaderFooter, autoPrint });
+    const pdfBuffer = await generateReceiptPDF(registration, {
+      includeHeaderFooter,
+      autoPrint,
+      _timing: timing,
+    });
 
     const baseName = `Receipt_${registration.registrationNumber || registration._id}`;
     const filename = includeHeaderFooter ? `${baseName}.pdf` : `${baseName}_Letterhead.pdf`;
@@ -887,8 +1007,23 @@ exports.downloadReceiptPDF = async (req, res) => {
     );
     res.setHeader("Content-Length", pdfBuffer.length);
 
+    if (timing) {
+      logPdfTimingSummary(timing, tTotalStart);
+    }
+
     return res.send(pdfBuffer);
   } catch (err) {
+    if (timing) {
+      if (!timing.failedStage) {
+        timing.failedStage = timing.currentStage || "unknown";
+      }
+      try {
+        const { logPdfTimingSummary } = require("../services/pdfGenerator");
+        logPdfTimingSummary(timing, tTotalStart);
+      } catch (logErr) {
+        // preserve original error
+      }
+    }
     console.error("Receipt PDF Generation Error:", err);
     return res
       .status(500)
@@ -907,6 +1042,7 @@ exports.downloadReportHTML = async (req, res) => {
 
     const registration = await PatientRegistration.findById(req.params.id)
       .populate({ path: "tests", populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" } })
+      .populate("testResults.testId")
       .populate({
         path: "profiles",
         populate: [
@@ -919,6 +1055,29 @@ exports.downloadReportHTML = async (req, res) => {
       return res
         .status(404)
         .send("<h3>Registration not found</h3>");
+    }
+
+    // Attach latest SampleInputConfig (with subCategory) to testResults
+    const testIds = (registration.testResults || [])
+      .map(tr => tr.testId ? (tr.testId._id || tr.testId) : null)
+      .filter(Boolean);
+
+    if (testIds.length > 0) {
+      const inputConfigs = await SampleInputConfig.find({ sampleId: { $in: testIds } }).lean();
+      const configMap = {};
+      inputConfigs.forEach(c => { configMap[String(c.sampleId)] = c; });
+      (registration.testResults || []).forEach(tr => {
+        const tid = tr.testId ? String(tr.testId._id || tr.testId) : null;
+        if (tid && configMap[tid]) {
+          tr._inputConfig = configMap[tid];
+          if (!tr.configSnapshot || !tr.configSnapshot.parameters || tr.configSnapshot.parameters.length === 0) {
+            tr.configSnapshot = {
+              parameters: configMap[tid].parameters || [],
+              formulas: []
+            };
+          }
+        }
+      });
     }
 
     const includeHeaderFooter = req.query.header !== 'false' && req.query.withHeader !== 'false';

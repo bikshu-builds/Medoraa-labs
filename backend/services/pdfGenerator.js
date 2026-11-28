@@ -1,7 +1,53 @@
 const puppeteer = require("puppeteer");
-const { attachDuplexBackside } = require("./pdfDuplexMerger");
+const { attachDuplexBackside, attachLetterheadAndDuplex } = require("./pdfDuplexMerger");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
+const { performance } = require("perf_hooks");
+
+/**
+ * Logs a single-line timing summary for pathology report PDF generation.
+ * Only outputs when PDF_TIMING=true. Contains zero patient or personal data.
+ */
+function logPdfTimingSummary(timing, tTotalStart) {
+  if (!timing) return;
+  const totalMs = (performance.now() - tTotalStart).toFixed(1);
+  const s = timing.stages || {};
+
+  const fmt = (val) => (val !== undefined && val !== null ? `${val.toFixed(1)}ms` : "n/a");
+
+  const dbStr = fmt(s.dbQuery);
+  const dataPrepStr = fmt(s.dataPrep);
+  const htmlBuildStr = fmt(s.htmlBuild);
+  const getBrowserStr = s.getBrowser !== undefined
+    ? `${s.getBrowser.toFixed(1)}ms (${timing.browserStatus || "unknown"})`
+    : "n/a";
+  const newPageStr = fmt(s.newPage);
+  const setContentStr = fmt(s.setContent);
+  const pdfStr = fmt(s.pdf);
+
+  let duplexStr = "n/a";
+  if (s.duplex !== undefined) {
+    duplexStr = timing.duplexRan ? `${s.duplex.toFixed(1)}ms` : `${s.duplex.toFixed(1)}ms (skipped)`;
+  } else if (timing.duplexRan === false) {
+    duplexStr = "skipped";
+  }
+
+  const htmlKbStr = timing.htmlSizeKb ? `${timing.htmlSizeKb}KB` : "n/a";
+  const pdfKbStr = timing.pdfSizeKb ? `${timing.pdfSizeKb}KB` : "n/a";
+  const pagesStr = timing.pageCount !== null && timing.pageCount !== undefined ? `${timing.pageCount}` : "n/a";
+
+  const typeTag = timing.type ? `[${timing.type}] ` : "";
+  if (timing.failedStage) {
+    console.log(
+      `[PDF_TIMING] ${typeTag}[id=${timing.reqId}] FAILED at stage=${timing.failedStage} | total=${totalMs}ms | db=${dbStr} | dataPrep=${dataPrepStr} | htmlBuild=${htmlBuildStr} | getBrowser=${getBrowserStr} | newPage=${newPageStr} | setContent=${setContentStr} | pdf=${pdfStr} | duplex=${duplexStr} | htmlSize=${htmlKbStr} | pdfSize=${pdfKbStr} | pages=${pagesStr}`
+    );
+  } else {
+    console.log(
+      `[PDF_TIMING] ${typeTag}[id=${timing.reqId}] total=${totalMs}ms | db=${dbStr} | dataPrep=${dataPrepStr} | htmlBuild=${htmlBuildStr} | getBrowser=${getBrowserStr} | newPage=${newPageStr} | setContent=${setContentStr} | pdf=${pdfStr} | duplex=${duplexStr} | htmlSize=${htmlKbStr} | pdfSize=${pdfKbStr} | pages=${pagesStr}`
+    );
+  }
+}
 
 let browserInstance = null;
 
@@ -109,15 +155,143 @@ async function resetBrowser() {
 }
 
 /**
+ * Calculates visual row count of an item for paginating pathology reports
+ */
+function getItemRowWeight(item) {
+    const itemObj = item.toObject ? item.toObject() : item;
+    const inputVals = itemObj.inputValues || {};
+    let params = (itemObj.configSnapshot && Array.isArray(itemObj.configSnapshot.parameters) && itemObj.configSnapshot.parameters.length > 0)
+        ? itemObj.configSnapshot.parameters
+        : (itemObj._inputConfig && Array.isArray(itemObj._inputConfig.parameters) ? itemObj._inputConfig.parameters : null);
+
+    const hasEnteredVals = inputVals && Object.keys(inputVals).some(k => inputVals[k] !== undefined && inputVals[k] !== null && String(inputVals[k]).trim() !== "");
+
+    if (params && params.length > 1 && hasEnteredVals) {
+        let count = 1; // test name header
+        let lastSub = null;
+        params.forEach(p => {
+            const v = inputVals[p.key];
+            if (v !== undefined && v !== null && String(v).trim() !== "") {
+                const sub = (p.subCategory || "").trim();
+                if (sub && sub !== lastSub) {
+                    count++;
+                    lastSub = sub;
+                }
+                count++;
+            }
+        });
+        if (Array.isArray(itemObj.calculatedOutputs)) {
+            itemObj.calculatedOutputs.forEach(co => {
+                if (co && co.value !== undefined && co.value !== null && !co.error) {
+                    count++;
+                }
+            });
+        }
+        return Math.max(count, 1);
+    }
+    return 1;
+}
+
+/**
+ * Renders pathology report rows for a test item.
+ * For multi-parameter tests, renders:
+ * 1. Test Name as First Side Heading
+ * 2. Uncategorized parameter rows
+ * 3. Sub-Category Heading (bold, underlined) as Second Side Heading
+ * 4. Parameter rows under that sub-category
+ */
+function renderTestResultItem(item) {
+    const itemObj = item.toObject ? item.toObject() : item;
+    const inputValues = itemObj.inputValues || {};
+    
+    let parameters = (itemObj.configSnapshot && Array.isArray(itemObj.configSnapshot.parameters) && itemObj.configSnapshot.parameters.length > 0)
+        ? itemObj.configSnapshot.parameters
+        : (itemObj._inputConfig && Array.isArray(itemObj._inputConfig.parameters) ? itemObj._inputConfig.parameters : null);
+
+    const hasEnteredInputValues = inputValues && Object.keys(inputValues).some(k => inputValues[k] !== undefined && inputValues[k] !== null && String(inputValues[k]).trim() !== "");
+
+    if (parameters && parameters.length > 1 && hasEnteredInputValues) {
+        const rows = [];
+
+        // 1. First Side Heading: Test Name
+        rows.push(`
+            <tr class="test-header-row">
+                <td colspan="3" class="test-main-heading">${itemObj.testName}</td>
+            </tr>
+        `);
+
+        let currentSubCategory = null;
+
+        parameters.forEach(param => {
+            const val = inputValues[param.key];
+            if (val === undefined || val === null || String(val).trim() === "") return;
+
+            const paramSubCat = (param.subCategory || "").trim();
+
+            // 2. Second Side Heading: Sub-Category Heading (e.g. Microscopic Examination)
+            if (paramSubCat && paramSubCat !== currentSubCategory) {
+                currentSubCategory = paramSubCat;
+                rows.push(`
+                    <tr class="subcategory-header-row">
+                        <td colspan="3" class="subcategory-heading">${paramSubCat}</td>
+                    </tr>
+                `);
+            } else if (!paramSubCat && currentSubCategory !== null) {
+                currentSubCategory = null;
+            }
+
+            const unitStr = (param.unit && param.unit !== "-") ? ` ${param.unit}` : "";
+            rows.push(`
+                <tr class="param-row">
+                    <td class="param-indent" style="font-weight: 500;">${param.name}</td>
+                    <td class="result-val">${val}${unitStr}</td>
+                    <td class="ref-range">${param.referenceRange || "-"}</td>
+                </tr>
+            `);
+        });
+
+        // Add any calculated formula outputs if available
+        if (Array.isArray(itemObj.calculatedOutputs) && itemObj.calculatedOutputs.length > 0) {
+            itemObj.calculatedOutputs.forEach(calc => {
+                if (calc.value !== undefined && calc.value !== null && !calc.error) {
+                    const unitStr = (calc.unit && calc.unit !== "-") ? ` ${calc.unit}` : "";
+                    rows.push(`
+                        <tr class="param-row">
+                            <td class="param-indent" style="font-weight: 700; color: #312e81;">${calc.name}</td>
+                            <td class="result-val" style="color: #312e81;">${calc.value}${unitStr}</td>
+                            <td class="ref-range">-</td>
+                        </tr>
+                    `);
+                }
+            });
+        }
+
+        return rows.join("");
+    }
+
+    // Default single-parameter test
+    return `
+        <tr>
+            <td style="font-weight: 600;">${itemObj.testName}</td>
+            <td class="result-val">${itemObj.resultValue || "—"} ${itemObj.unit || ""}</td>
+            <td class="ref-range">${itemObj.referenceRange || "-"}</td>
+        </tr>
+    `;
+}
+
+/**
  * Generates an official Pathology PDF Report buffer for a given patient registration record.
  * Each test category (e.g., Hematology, Biochemistry, Serology, Microbiology) is printed on its own dedicated page with demographics header, test results, signature block, and note footer.
  * @param {Object} record Patient registration document
  * @returns {Promise<Buffer>} PDF Buffer
  */
 function buildPathologyReportHTML(record, options = {}) {
+    const timing = options._timing;
+    if (timing) timing.currentStage = "dataPrep";
+    const tDataPrepStart = timing ? performance.now() : 0;
+
     const includeHeaderFooter = options.includeHeaderFooter !== false;
     const includeWatermark = options.watermark !== false;
-    const { headerBase64, footerBase64, logoBase64, signatureBase64 } = getLetterheadAssets();
     const todayDate = new Date().toLocaleDateString("en-GB");
 
     // Extract test results and map with populated test details for category / classification
@@ -201,15 +375,13 @@ function buildPathologyReportHTML(record, options = {}) {
 
     const categoryKeys = Object.keys(categoryGroups);
 
-    // Build paginated report pages: strictly maximum 8 tests per page, category-wise
-    const TESTS_PER_PAGE = 8;
+    // Build paginated report pages based on row weights (handles multi-parameter tests gracefully)
+    const MAX_PAGE_ROWS = 18;
     const reportPages = [];
 
     categoryKeys.forEach((categoryName) => {
         const catItems = categoryGroups[categoryName] || [];
-        const totalCatTests = catItems.length;
-
-        if (totalCatTests === 0) {
+        if (catItems.length === 0) {
             reportPages.push({
                 categoryName,
                 items: [],
@@ -221,22 +393,37 @@ function buildPathologyReportHTML(record, options = {}) {
             return;
         }
 
-        const totalCatPages = Math.ceil(totalCatTests / TESTS_PER_PAGE);
-        for (let i = 0; i < totalCatTests; i += TESTS_PER_PAGE) {
-            const pageItems = catItems.slice(i, i + TESTS_PER_PAGE);
-            const pageInCat = Math.floor(i / TESTS_PER_PAGE) + 1;
-            const isContinuation = i > 0;
-            const isLastInCat = (i + TESTS_PER_PAGE) >= totalCatTests;
+        let currentPageItems = [];
+        let currentWeight = 0;
+        const catPages = [];
 
+        catItems.forEach((item) => {
+            const weight = getItemRowWeight(item);
+            if (currentPageItems.length > 0 && (currentWeight + weight > MAX_PAGE_ROWS)) {
+                catPages.push(currentPageItems);
+                currentPageItems = [item];
+                currentWeight = weight;
+            } else {
+                currentPageItems.push(item);
+                currentWeight += weight;
+            }
+        });
+
+        if (currentPageItems.length > 0) {
+            catPages.push(currentPageItems);
+        }
+
+        const totalCatPages = catPages.length;
+        catPages.forEach((pItems, pIdx) => {
             reportPages.push({
                 categoryName,
-                items: pageItems,
-                pageInCat,
+                items: pItems,
+                pageInCat: pIdx + 1,
                 totalCatPages,
-                isContinuation,
-                isLastInCat,
+                isContinuation: pIdx > 0,
+                isLastInCat: pIdx === totalCatPages - 1,
             });
-        }
+        });
     });
 
     const totalReportPages = reportPages.length;
@@ -256,6 +443,25 @@ function buildPathologyReportHTML(record, options = {}) {
     const sampleDrawnByText = record.sampleDrawnBy || record.sampleReceived?.person?.name || "Zedlabs, Eluru";
     const reportIssuedDate = record.authorizedAt || record.registrationDate || todayDate;
     const pathologistName = record.authorizedBy || "Dr.Ravi Kumar Manyam";
+
+    if (timing) {
+        timing.stages.dataPrep = performance.now() - tDataPrepStart;
+        timing.pageCount = totalReportPages;
+        timing.currentStage = "htmlBuild";
+    }
+    const tHtmlStart = timing ? performance.now() : 0;
+
+    // When rendering for PDF WITH header, use the fast pdf-lib letterhead underlay pipeline.
+    // HTML previews and no-header reports (pre-printed stationary) keep their standard behavior.
+    const usePdfLetterhead = includeHeaderFooter && options.forPdf === true;
+
+    const { headerBase64, footerBase64, logoBase64, signatureBase64 } = getLetterheadAssets();
+
+    // In letterhead PDF mode, leave header, footer, and watermark images out of the HTML DOM.
+    // Keep signatures and all report content.
+    const effectiveWatermark = usePdfLetterhead ? false : includeWatermark;
+    const effectiveHeaderBanner = usePdfLetterhead ? false : includeHeaderFooter;
+    const effectiveFooterBanner = usePdfLetterhead ? false : includeHeaderFooter;
 
     // Build HTML template with per-category page wrapping
     const htmlContent = `
@@ -277,7 +483,7 @@ function buildPathologyReportHTML(record, options = {}) {
             body {
                 font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
                 color: #0f172a;
-                background-color: #ffffff;
+                background-color: ${usePdfLetterhead ? 'transparent' : '#ffffff'};
                 padding: 0;
                 margin: 0;
                 font-size: 11px;
@@ -296,7 +502,7 @@ function buildPathologyReportHTML(record, options = {}) {
                 page-break-after: always;
                 break-after: page;
                 box-sizing: border-box;
-                background: #ffffff;
+                background: ${usePdfLetterhead ? 'transparent' : '#ffffff'};
                 overflow: hidden;
             }
             .report-page.last-page {
@@ -406,12 +612,12 @@ function buildPathologyReportHTML(record, options = {}) {
             .results-table {
                 width: 100%;
                 border-collapse: collapse;
-                font-size: 11px;
+                font-size: 10.5px;
                 margin-bottom: 4px;
             }
             .results-table th {
                 border-bottom: 1.5px solid #cbd5e1;
-                padding: 7px 8px;
+                padding: 6px 8px;
                 text-align: left;
                 font-weight: 700;
                 font-size: 10px;
@@ -419,7 +625,7 @@ function buildPathologyReportHTML(record, options = {}) {
                 color: #64748b;
             }
             .results-table td {
-                padding: 7px 8px;
+                padding: 4.5px 8px;
                 border-bottom: 1px solid #f1f5f9;
                 vertical-align: top;
                 color: #0f172a;
@@ -432,6 +638,27 @@ function buildPathologyReportHTML(record, options = {}) {
                 color: #475569;
                 font-size: 10px;
                 white-space: pre-line;
+            }
+            .test-main-heading {
+                font-weight: 800;
+                font-size: 11px;
+                color: #0f172a;
+                padding: 7px 8px 3px 8px !important;
+                border-bottom: 1.5px solid #cbd5e1 !important;
+                text-transform: uppercase;
+                letter-spacing: 0.3px;
+                background: #f8fafc;
+            }
+            .subcategory-heading {
+                font-weight: 700;
+                font-size: 10.5px;
+                color: #0f172a;
+                text-decoration: underline;
+                padding: 8px 8px 3px 8px !important;
+                border-bottom: none !important;
+            }
+            .param-indent {
+                padding-left: 14px !important;
             }
             .test-method-line {
                 font-size: 9px;
@@ -514,14 +741,14 @@ function buildPathologyReportHTML(record, options = {}) {
 
             return `
                 <div class="report-page ${isLastPage ? 'last-page' : ''}">
-                    ${includeWatermark && logoBase64 ? `
+                    ${effectiveWatermark && logoBase64 ? `
                     <div class="watermark-layer">
                         <img src="${logoBase64}" alt="Watermark" />
                     </div>
                     ` : ""}
 
                     <!-- Header Banner -->
-                    ${includeHeaderFooter && headerBase64 ? `
+                    ${effectiveHeaderBanner && headerBase64 ? `
                     <div class="report-page-header-banner">
                         <img src="${headerBase64}" alt="Medoraa Labs" />
                     </div>
@@ -573,22 +800,16 @@ function buildPathologyReportHTML(record, options = {}) {
                             <table class="results-table">
                                 <thead>
                                     <tr>
-                                        <th style="width: 42%;">Test</th>
-                                        <th style="width: 24%;">Result</th>
-                                        <th style="width: 34%;">Biological Reference Interval</th>
+                                        <th style="width: 44%;">Test Name</th>
+                                        <th style="width: 26%;">Observed Value</th>
+                                        <th style="width: 30%;">Reference Range</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    ${items.map(item => `
-                                        <tr>
-                                            <td style="font-weight: 600;">${item.testName}</td>
-                                            <td class="result-val">${item.resultValue || "—"} ${item.unit || ""}</td>
-                                            <td class="ref-range">${item.referenceRange || "-"}</td>
-                                        </tr>
-                                    `).join("")}
+                                    ${items.map(item => renderTestResultItem(item)).join("")}
                                 </tbody>
                             </table>
-                            <div class="test-method-line">${sampleTypeText} | ${methodText}</div>
+                            <div class="test-method-line">${sampleTypeText} | Test Method :- ${methodText}</div>
 
                             ${isLastPage && record.notes ? `
                                 <div style="font-size: 10px; color: #334155; margin-bottom: 8px;">
@@ -617,7 +838,7 @@ function buildPathologyReportHTML(record, options = {}) {
                     </div>
 
                     <!-- Footer Banner -->
-                    ${includeHeaderFooter && footerBase64 ? `
+                    ${effectiveFooterBanner && footerBase64 ? `
                     <div class="report-page-footer-banner">
                         <img src="${footerBase64}" alt="Medoraa Labs Footer" />
                     </div>
@@ -633,22 +854,75 @@ function buildPathologyReportHTML(record, options = {}) {
     </html>
     `;
 
+    if (timing) {
+        timing.stages.htmlBuild = performance.now() - tHtmlStart;
+        timing.htmlSizeKb = (Buffer.byteLength(htmlContent, "utf8") / 1024).toFixed(1);
+    }
+
     return htmlContent;
 }
 
 async function generatePathologyPDF(record, options = {}) {
-    const htmlContent = buildPathologyReportHTML(record, { ...options, forPdf: true });
+    const isDirectTiming = !options._timing && process.env.PDF_TIMING === "true";
+    const timing = options._timing || (isDirectTiming ? {
+        reqId: crypto.randomBytes(4).toString("hex"),
+        stages: {},
+        currentStage: "dataPrep",
+        browserStatus: null,
+        duplexRan: false,
+        htmlSizeKb: null,
+        pdfSizeKb: null,
+        pageCount: null,
+        failedStage: null,
+        tTotalStart: performance.now(),
+        isStandalone: true,
+    } : null);
 
-    // Acquire singleton/reused browser instance
     let browser;
     let page;
     try {
+        const htmlContent = buildPathologyReportHTML(record, { ...options, _timing: timing, forPdf: true });
+
+        // Acquire singleton/reused browser instance
+        if (timing) timing.currentStage = "getBrowser";
+        const tBrowserStart = timing ? performance.now() : 0;
+        const wasConnected = !!(browserInstance && browserInstance.isConnected());
+
         browser = await getBrowser();
+
+        if (timing) {
+            timing.stages.getBrowser = performance.now() - tBrowserStart;
+            timing.browserStatus = wasConnected ? "reused" : "launched";
+        }
+
+        if (timing) timing.currentStage = "newPage";
+        const tNewPageStart = timing ? performance.now() : 0;
+
         page = await browser.newPage();
+
+        if (timing) {
+            timing.stages.newPage = performance.now() - tNewPageStart;
+        }
+
+        if (timing) timing.currentStage = "setContent";
+        const tSetContentStart = timing ? performance.now() : 0;
+
         await page.setContent(htmlContent, { waitUntil: "domcontentloaded", timeout: 60000 });
+
+        if (timing) {
+            timing.stages.setContent = performance.now() - tSetContentStart;
+        }
+
+        if (timing) timing.currentStage = "pdf";
+        const tPdfStart = timing ? performance.now() : 0;
+
+        const includeHeaderFooter = options.includeHeaderFooter !== false;
+        const usePdfLetterhead = includeHeaderFooter;
+
         const pdfBuffer = await page.pdf({
             format: "A4",
             printBackground: true,
+            omitBackground: usePdfLetterhead,
             margin: {
                 top: "0mm",
                 bottom: "0mm",
@@ -656,8 +930,42 @@ async function generatePathologyPDF(record, options = {}) {
                 right: "0mm"
             }
         });
-        return await attachDuplexBackside(pdfBuffer, options);
+
+        if (timing) {
+            timing.stages.pdf = performance.now() - tPdfStart;
+        }
+
+        if (timing) timing.currentStage = "duplex";
+        const tDuplexStart = timing ? performance.now() : 0;
+
+        let finalPdfBuffer;
+        if (usePdfLetterhead) {
+            // Fast single-pass merge: underlays medoraa letterhead and adds duplex backside in one pass
+            finalPdfBuffer = await attachLetterheadAndDuplex(pdfBuffer, { ...options, _timing: timing });
+        } else {
+            // Pre-printed stationery / no-header path remains identical to previous behaviour
+            finalPdfBuffer = await attachDuplexBackside(pdfBuffer, { ...options, _timing: timing });
+        }
+
+        if (timing) {
+            timing.stages.duplex = performance.now() - tDuplexStart;
+            timing.pdfSizeKb = (finalPdfBuffer.length / 1024).toFixed(1);
+        }
+
+        if (timing && timing.isStandalone) {
+            logPdfTimingSummary(timing, timing.tTotalStart);
+        }
+
+        return finalPdfBuffer;
     } catch (err) {
+        if (timing) {
+            if (!timing.failedStage) {
+                timing.failedStage = timing.currentStage || "pdfGeneration";
+            }
+            if (timing.isStandalone) {
+                logPdfTimingSummary(timing, timing.tTotalStart);
+            }
+        }
         await resetBrowser();
         throw err;
     } finally {
@@ -1752,15 +2060,66 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
 }
 
 async function generateReceiptPDF(record, options = {}) {
-    const htmlContent = buildReceiptHTML(record, false, { ...options, forPdf: true });
+    const isDirectTiming = !options._timing && process.env.PDF_TIMING === "true";
+    const timing = options._timing || (isDirectTiming ? {
+        reqId: crypto.randomBytes(4).toString("hex"),
+        type: "receipt",
+        stages: {},
+        currentStage: "htmlBuild",
+        browserStatus: null,
+        duplexRan: false,
+        htmlSizeKb: null,
+        pdfSizeKb: null,
+        pageCount: null,
+        failedStage: null,
+        tTotalStart: performance.now(),
+        isStandalone: true,
+    } : null);
 
     let browser;
     let page;
     try {
+        if (timing) timing.currentStage = "htmlBuild";
+        const tHtmlStart = timing ? performance.now() : 0;
+        const htmlContent = buildReceiptHTML(record, false, { ...options, _timing: timing, forPdf: true });
+        if (timing) {
+            timing.stages.htmlBuild = performance.now() - tHtmlStart;
+            timing.htmlSizeKb = (Buffer.byteLength(htmlContent, "utf8") / 1024).toFixed(1);
+        }
+
+        if (timing) timing.currentStage = "getBrowser";
+        const tBrowserStart = timing ? performance.now() : 0;
+        const wasConnected = !!(browserInstance && browserInstance.isConnected());
+
         browser = await getBrowser();
+
+        if (timing) {
+            timing.stages.getBrowser = performance.now() - tBrowserStart;
+            timing.browserStatus = wasConnected ? "reused" : "launched";
+        }
+
+        if (timing) timing.currentStage = "newPage";
+        const tNewPageStart = timing ? performance.now() : 0;
+
         page = await browser.newPage();
+
+        if (timing) {
+            timing.stages.newPage = performance.now() - tNewPageStart;
+        }
+
+        if (timing) timing.currentStage = "setContent";
+        const tSetContentStart = timing ? performance.now() : 0;
+
         await page.setContent(htmlContent, { waitUntil: "domcontentloaded", timeout: 60000 });
-        const pdfBuffer = await page.pdf({
+
+        if (timing) {
+            timing.stages.setContent = performance.now() - tSetContentStart;
+        }
+
+        if (timing) timing.currentStage = "pdf";
+        const tPdfStart = timing ? performance.now() : 0;
+
+        const receiptPdfBuffer = await page.pdf({
             format: "A4",
             printBackground: true,
             margin: {
@@ -1770,8 +2129,35 @@ async function generateReceiptPDF(record, options = {}) {
                 right: "0mm"
             }
         });
-        return await attachDuplexBackside(pdfBuffer, options);
+
+        if (timing) {
+            timing.stages.pdf = performance.now() - tPdfStart;
+        }
+
+        if (timing) timing.currentStage = "duplex";
+        const tDuplexStart = timing ? performance.now() : 0;
+
+        const finalReceiptPdfBuffer = await attachDuplexBackside(receiptPdfBuffer, { ...options, _timing: timing });
+
+        if (timing) {
+            timing.stages.duplex = performance.now() - tDuplexStart;
+            timing.pdfSizeKb = (finalReceiptPdfBuffer.length / 1024).toFixed(1);
+        }
+
+        if (timing && timing.isStandalone) {
+            logPdfTimingSummary(timing, timing.tTotalStart);
+        }
+
+        return finalReceiptPdfBuffer;
     } catch (err) {
+        if (timing) {
+            if (!timing.failedStage) {
+                timing.failedStage = timing.currentStage || "receiptPdfGeneration";
+            }
+            if (timing.isStandalone) {
+                logPdfTimingSummary(timing, timing.tTotalStart);
+            }
+        }
         await resetBrowser();
         throw err;
     } finally {
@@ -2015,7 +2401,7 @@ function buildBottleLabelHTML(record, autoPrint = false, rotation = 0) {
     `;
 }
 
-module.exports = { buildPathologyReportHTML, generatePathologyPDF, generateTransferLabelPDF, generateReceiptPDF, buildReceiptHTML, buildBottleLabelHTML, attachDuplexBackside, getBrowser };
+module.exports = { buildPathologyReportHTML, generatePathologyPDF, generateTransferLabelPDF, generateReceiptPDF, buildReceiptHTML, buildBottleLabelHTML, attachDuplexBackside, getBrowser, logPdfTimingSummary };
 
 
 

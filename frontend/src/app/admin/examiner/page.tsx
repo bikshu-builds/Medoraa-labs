@@ -73,6 +73,7 @@ interface ParameterDef {
     name: string;
     unit: string;
     referenceRange?: string;
+    subCategory?: string;
 }
 
 interface FormulaDef {
@@ -1577,36 +1578,63 @@ export default function ExaminerDashboard() {
                                                                             </span>
                                                                         </div>
 
-                                                                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                                                                            {(config?.inputConfig?.parameters || []).map((param) => {
-                                                                                const val = item.inputValues?.[param.key] ?? "";
-                                                                                return (
-                                                                                    <div key={param.key} className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
-                                                                                        <div className="flex items-center justify-between">
-                                                                                            <label className="text-[11px] font-black text-slate-800 block truncate">
-                                                                                                {param.name}
-                                                                                            </label>
-                                                                                            <span className="text-[10px] font-mono font-bold text-slate-500">
-                                                                                                {param.unit ? param.unit : "-"}
-                                                                                            </span>
-                                                                                        </div>
-                                                                                        <input
-                                                                                            type="number"
-                                                                                            step="any"
-                                                                                            placeholder={`Enter ${param.name}`}
-                                                                                            value={val || ""}
-                                                                                            onChange={(e) => handleDynamicInputChange(idx, param.key, e.target.value)}
-                                                                                            className="w-full px-3 py-1.5 bg-white border border-slate-200 font-black text-xs text-slate-900 outline-none focus:ring-2 focus:ring-blue-500 rounded"
-                                                                                        />
-                                                                                        {param.referenceRange && param.referenceRange !== "-" && (
-                                                                                            <div className="text-[10px] font-semibold text-slate-500 flex items-center justify-between pt-0.5">
-                                                                                                <span>Ref Range:</span>
-                                                                                                <span className="font-mono text-slate-700">{param.referenceRange}</span>
+                                                                        <div className="space-y-4">
+                                                                            {(() => {
+                                                                                const params = config?.inputConfig?.parameters || [];
+                                                                                const groups: { name: string; items: ParameterDef[] }[] = [];
+                                                                                params.forEach((param) => {
+                                                                                    const cat = (param.subCategory || "").trim();
+                                                                                    const existing = groups.find((g) => g.name === cat);
+                                                                                    if (existing) {
+                                                                                        existing.items.push(param);
+                                                                                    } else {
+                                                                                        groups.push({ name: cat, items: [param] });
+                                                                                    }
+                                                                                });
+
+                                                                                return groups.map((grp, gIdx) => (
+                                                                                    <div key={gIdx} className="space-y-2">
+                                                                                        {grp.name && (
+                                                                                            <div className="flex items-center gap-2 pt-2 pb-1 border-b border-indigo-100">
+                                                                                                <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5">
+                                                                                                    <SlidersHorizontal className="w-3 h-3 text-indigo-500" />
+                                                                                                    {grp.name}
+                                                                                                </span>
                                                                                             </div>
                                                                                         )}
+                                                                                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                                                                                            {grp.items.map((param) => {
+                                                                                                const val = item.inputValues?.[param.key] ?? "";
+                                                                                                return (
+                                                                                                    <div key={param.key} className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1">
+                                                                                                        <div className="flex items-center justify-between">
+                                                                                                            <label className="text-[11px] font-black text-slate-800 block truncate">
+                                                                                                                {param.name}
+                                                                                                            </label>
+                                                                                                            <span className="text-[10px] font-mono font-bold text-slate-500">
+                                                                                                                {param.unit ? param.unit : "-"}
+                                                                                                            </span>
+                                                                                                        </div>
+                                                                                                        <input
+                                                                                                            type="text"
+                                                                                                            placeholder={`Enter ${param.name}`}
+                                                                                                            value={val || ""}
+                                                                                                            onChange={(e) => handleDynamicInputChange(idx, param.key, e.target.value)}
+                                                                                                            className="w-full px-3 py-1.5 bg-white border border-slate-200 font-black text-xs text-slate-900 outline-none focus:ring-2 focus:ring-blue-500 rounded"
+                                                                                                        />
+                                                                                                        {param.referenceRange && param.referenceRange !== "-" && (
+                                                                                                            <div className="text-[10px] font-semibold text-slate-500 flex items-center justify-between pt-0.5">
+                                                                                                                <span>Ref Range:</span>
+                                                                                                                <span className="font-mono text-slate-700">{param.referenceRange}</span>
+                                                                                                            </div>
+                                                                                                        )}
+                                                                                                    </div>
+                                                                                                );
+                                                                                            })}
+                                                                                        </div>
                                                                                     </div>
-                                                                                );
-                                                                            })}
+                                                                                ));
+                                                                            })()}
                                                                         </div>
                                                                     </div>
 

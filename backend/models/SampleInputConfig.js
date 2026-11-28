@@ -22,6 +22,11 @@ const parameterSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    subCategory: {
+      type: String,
+      default: "",
+      trim: true,
+    },
   },
   { _id: false }
 );

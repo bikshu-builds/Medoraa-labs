@@ -94,6 +94,7 @@ exports.getSampleInputConfig = async (req, res) => {
                 sample.referenceRange && sample.referenceRange !== "-"
                   ? sample.referenceRange
                   : "-",
+              subCategory: "",
             },
           ],
         },
@@ -202,6 +203,7 @@ exports.saveSampleInputConfig = async (req, res) => {
           param.referenceRange && String(param.referenceRange).trim() !== ""
             ? String(param.referenceRange).trim()
             : "-",
+        subCategory: param.subCategory && String(param.subCategory).trim() !== "" ? String(param.subCategory).trim() : "",
       });
     }
 
