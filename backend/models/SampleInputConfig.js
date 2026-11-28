@@ -22,6 +22,10 @@ const parameterSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    referenceRanges: {
+      type: [String],
+      default: undefined,
+    },
     subCategory: {
       type: String,
       default: "",

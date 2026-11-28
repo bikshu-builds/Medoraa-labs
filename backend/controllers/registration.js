@@ -455,8 +455,11 @@ exports.updateRegistrationAuthorization = async (req, res) => {
               finalItem.calculatedOutputs = calculatedOutputs;
               finalItem.inputConfigVersion = inputConfig?.inputCount || 1;
               finalItem.formulaConfigVersion = calcConfig?.formulas?.length || 1;
+              const snapshotParams = (item.configSnapshot && Array.isArray(item.configSnapshot.parameters) && item.configSnapshot.parameters.length > 0)
+                ? item.configSnapshot.parameters
+                : (inputConfig?.parameters || []);
               finalItem.configSnapshot = {
-                parameters: inputConfig?.parameters || [],
+                parameters: snapshotParams,
                 formulas: calcConfig?.formulas || []
               };
 
@@ -472,8 +475,11 @@ exports.updateRegistrationAuthorization = async (req, res) => {
             }
           } else if (inputConfig && Array.isArray(inputConfig.parameters) && inputConfig.parameters.length >= 1) {
             finalItem.inputConfigVersion = inputConfig.inputCount || inputConfig.parameters.length;
+            const snapshotParams = (item.configSnapshot && Array.isArray(item.configSnapshot.parameters) && item.configSnapshot.parameters.length > 0)
+              ? item.configSnapshot.parameters
+              : (inputConfig.parameters || []);
             finalItem.configSnapshot = {
-              parameters: inputConfig.parameters || [],
+              parameters: snapshotParams,
               formulas: []
             };
             if (!finalItem.resultValue || String(finalItem.resultValue).trim() === "") {
@@ -727,6 +733,13 @@ exports.downloadReportPDF = async (req, res) => {
               parameters: configMap[tid].parameters || [],
               formulas: []
             };
+          } else if (Array.isArray(tr.configSnapshot.parameters) && Array.isArray(configMap[tid].parameters)) {
+            tr.configSnapshot.parameters.forEach(p => {
+              const matched = configMap[tid].parameters.find(cmp => cmp.key === p.key);
+              if (matched && (!p.referenceRanges || p.referenceRanges.length === 0) && matched.referenceRanges?.length > 0) {
+                p.referenceRanges = matched.referenceRanges;
+              }
+            });
           }
         }
       });
@@ -1075,6 +1088,13 @@ exports.downloadReportHTML = async (req, res) => {
               parameters: configMap[tid].parameters || [],
               formulas: []
             };
+          } else if (Array.isArray(tr.configSnapshot.parameters) && Array.isArray(configMap[tid].parameters)) {
+            tr.configSnapshot.parameters.forEach(p => {
+              const matched = configMap[tid].parameters.find(cmp => cmp.key === p.key);
+              if (matched && (!p.referenceRanges || p.referenceRanges.length === 0) && matched.referenceRanges?.length > 0) {
+                p.referenceRanges = matched.referenceRanges;
+              }
+            });
           }
         }
       });

@@ -1623,9 +1623,11 @@ export default function ExaminerDashboard() {
                                                                                                             className="w-full px-3 py-1.5 bg-white border border-slate-200 font-black text-xs text-slate-900 outline-none focus:ring-2 focus:ring-blue-500 rounded"
                                                                                                         />
                                                                                                         {param.referenceRange && param.referenceRange !== "-" && (
-                                                                                                            <div className="text-[10px] font-semibold text-slate-500 flex items-center justify-between pt-0.5">
-                                                                                                                <span>Ref Range:</span>
-                                                                                                                <span className="font-mono text-slate-700">{param.referenceRange}</span>
+                                                                                                            <div className="text-[10px] font-semibold text-slate-500 pt-1 border-t border-slate-100 mt-1">
+                                                                                                                <span className="block text-[9px] uppercase tracking-wider text-slate-400 font-extrabold mb-0.5">Ref Range:</span>
+                                                                                                                <div className="font-mono text-slate-700 whitespace-pre-line leading-relaxed">
+                                                                                                                    {param.referenceRange}
+                                                                                                                </div>
                                                                                                             </div>
                                                                                                         )}
                                                                                                     </div>

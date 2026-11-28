@@ -195,14 +195,28 @@ exports.saveSampleInputConfig = async (req, res) => {
       }
       usedKeys.add(lowerKey);
 
+      // Process referenceRange and referenceRanges array
+      let rawRanges = [];
+      if (Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0) {
+        rawRanges = param.referenceRanges.map((r) => String(r || "").trim()).filter(Boolean);
+      } else if (param.referenceRange && String(param.referenceRange).trim() !== "") {
+        // Split by newline if present
+        rawRanges = String(param.referenceRange)
+          .split("\n")
+          .map((r) => r.trim())
+          .filter(Boolean);
+      }
+      if (rawRanges.length === 0) {
+        rawRanges = ["-"];
+      }
+      const combinedRange = rawRanges.join("\n");
+
       cleanParameters.push({
         key,
         name,
         unit: param.unit && String(param.unit).trim() !== "" ? String(param.unit).trim() : "-",
-        referenceRange:
-          param.referenceRange && String(param.referenceRange).trim() !== ""
-            ? String(param.referenceRange).trim()
-            : "-",
+        referenceRange: combinedRange,
+        referenceRanges: rawRanges,
         subCategory: param.subCategory && String(param.subCategory).trim() !== "" ? String(param.subCategory).trim() : "",
       });
     }

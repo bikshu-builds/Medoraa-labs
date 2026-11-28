@@ -241,11 +241,15 @@ function renderTestResultItem(item) {
             }
 
             const unitStr = (param.unit && param.unit !== "-") ? ` ${param.unit}` : "";
+            const refRangeStr = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
+                ? param.referenceRanges.join("<br/>")
+                : (param.referenceRange ? String(param.referenceRange).replace(/\n/g, "<br/>") : "-");
+
             rows.push(`
                 <tr class="param-row">
                     <td class="param-indent" style="font-weight: 500;">${param.name}</td>
                     <td class="result-val">${val}${unitStr}</td>
-                    <td class="ref-range">${param.referenceRange || "-"}</td>
+                    <td class="ref-range">${refRangeStr || "-"}</td>
                 </tr>
             `);
         });
@@ -270,11 +274,15 @@ function renderTestResultItem(item) {
     }
 
     // Default single-parameter test
+    const singleRefRangeStr = Array.isArray(itemObj.referenceRanges) && itemObj.referenceRanges.length > 0
+        ? itemObj.referenceRanges.join("<br/>")
+        : (itemObj.referenceRange ? String(itemObj.referenceRange).replace(/\r\n|\r|\n/g, "<br/>") : "-");
+
     return `
         <tr>
             <td style="font-weight: 600;">${itemObj.testName}</td>
             <td class="result-val">${itemObj.resultValue || "—"} ${itemObj.unit || ""}</td>
-            <td class="ref-range">${itemObj.referenceRange || "-"}</td>
+            <td class="ref-range">${singleRefRangeStr || "-"}</td>
         </tr>
     `;
 }

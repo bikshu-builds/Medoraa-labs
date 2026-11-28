@@ -27,6 +27,7 @@ interface ParameterRow {
   name: string;
   unit: string;
   referenceRange: string;
+  referenceRanges?: string[];
   subCategory?: string;
   isKeyCustomized?: boolean;
 }
@@ -73,7 +74,7 @@ export default function SampleInputConfigPage() {
   // Input Fields State
   const [inputCount, setInputCount] = useState<number>(1);
   const [parameters, setParameters] = useState<ParameterRow[]>([
-    { key: "result", name: "Result", unit: "-", referenceRange: "-", subCategory: "", isKeyCustomized: false },
+    { key: "result", name: "Result", unit: "-", referenceRange: "-", referenceRanges: ["-"], subCategory: "", isKeyCustomized: false },
   ]);
 
   // Formulas State
@@ -122,18 +123,25 @@ export default function SampleInputConfigPage() {
         const rawParams = dataInputs.data.parameters || [];
         if (rawParams.length > 0) {
           setParameters(
-            rawParams.map((p: any) => ({
-              key: p.key || "",
-              name: p.name || "",
-              unit: p.unit || "-",
-              referenceRange: p.referenceRange || "-",
-              subCategory: p.subCategory || "",
-              isKeyCustomized: true,
-            }))
+            rawParams.map((p: any) => {
+              let ranges = Array.isArray(p.referenceRanges) && p.referenceRanges.length > 0
+                ? p.referenceRanges.map((r: any) => String(r || "").trim()).filter(Boolean)
+                : (p.referenceRange ? String(p.referenceRange).split("\n").map((r) => r.trim()).filter(Boolean) : []);
+              if (ranges.length === 0) ranges = ["-"];
+              return {
+                key: p.key || "",
+                name: p.name || "",
+                unit: p.unit || "-",
+                referenceRange: ranges.join("\n"),
+                referenceRanges: ranges,
+                subCategory: p.subCategory || "",
+                isKeyCustomized: true,
+              };
+            })
           );
           setInputCount(rawParams.length);
         } else {
-          setParameters([{ key: "result", name: "Result", unit: "-", referenceRange: "-", subCategory: "", isKeyCustomized: false }]);
+          setParameters([{ key: "result", name: "Result", unit: "-", referenceRange: "-", referenceRanges: ["-"], subCategory: "", isKeyCustomized: false }]);
           setInputCount(1);
         }
       }
@@ -194,6 +202,7 @@ export default function SampleInputConfigPage() {
             key: toCamelCaseKey(defaultName, i, "param"),
             unit: "-",
             referenceRange: "-",
+            referenceRanges: ["-"],
             subCategory: lastSubCategory,
             isKeyCustomized: false,
           });
@@ -223,6 +232,7 @@ export default function SampleInputConfigPage() {
         key: toCamelCaseKey(defaultName, nextIdx, "param"),
         unit: "-",
         referenceRange: "-",
+        referenceRanges: ["-"],
         subCategory: subCat,
         isKeyCustomized: false,
       },
@@ -274,10 +284,48 @@ export default function SampleInputConfigPage() {
     });
   };
 
-  const handleInputReferenceRangeChange = (index: number, newRange: string) => {
+  const handleInputReferenceRangeChange = (paramIndex: number, rangeIndex: number, newRange: string) => {
     setParameters((prev) => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], referenceRange: newRange };
+      const param = { ...updated[paramIndex] };
+      const currentRanges = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
+        ? [...param.referenceRanges]
+        : (param.referenceRange ? param.referenceRange.split("\n") : ["-"]);
+      currentRanges[rangeIndex] = newRange;
+      param.referenceRanges = currentRanges;
+      param.referenceRange = currentRanges.join("\n");
+      updated[paramIndex] = param;
+      return updated;
+    });
+  };
+
+  const handleAddReferenceRangeInput = (paramIndex: number) => {
+    setParameters((prev) => {
+      const updated = [...prev];
+      const param = { ...updated[paramIndex] };
+      const currentRanges = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
+        ? [...param.referenceRanges]
+        : (param.referenceRange ? param.referenceRange.split("\n") : ["-"]);
+      currentRanges.push("");
+      param.referenceRanges = currentRanges;
+      param.referenceRange = currentRanges.join("\n");
+      updated[paramIndex] = param;
+      return updated;
+    });
+  };
+
+  const handleRemoveReferenceRangeInput = (paramIndex: number, rangeIndex: number) => {
+    setParameters((prev) => {
+      const updated = [...prev];
+      const param = { ...updated[paramIndex] };
+      const currentRanges = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
+        ? [...param.referenceRanges]
+        : (param.referenceRange ? param.referenceRange.split("\n") : ["-"]);
+      if (currentRanges.length <= 1) return prev;
+      currentRanges.splice(rangeIndex, 1);
+      param.referenceRanges = currentRanges;
+      param.referenceRange = currentRanges.join("\n");
+      updated[paramIndex] = param;
       return updated;
     });
   };
@@ -440,13 +488,20 @@ export default function SampleInputConfigPage() {
         },
         body: JSON.stringify({
           inputCount: parameters.length,
-          parameters: parameters.map((p) => ({
-            key: p.key.trim(),
-            name: p.name.trim(),
-            unit: p.unit.trim() || "-",
-            referenceRange: (p.referenceRange || "").trim() || "-",
-            subCategory: (p.subCategory || "").trim(),
-          })),
+          parameters: parameters.map((p) => {
+            const rawRanges = Array.isArray(p.referenceRanges) && p.referenceRanges.length > 0
+              ? p.referenceRanges.map((r) => r.trim()).filter(Boolean)
+              : (p.referenceRange || "").split("\n").map((r) => r.trim()).filter(Boolean);
+            const finalRanges = rawRanges.length > 0 ? rawRanges : ["-"];
+            return {
+              key: p.key.trim(),
+              name: p.name.trim(),
+              unit: p.unit.trim() || "-",
+              referenceRange: finalRanges.join("\n"),
+              referenceRanges: finalRanges,
+              subCategory: (p.subCategory || "").trim(),
+            };
+          }),
         }),
       });
 
@@ -736,10 +791,10 @@ export default function SampleInputConfigPage() {
                     <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-52">
                       Variable Key *
                     </th>
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-36">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-32">
                       Unit
                     </th>
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-48">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-72">
                       Reference Range
                     </th>
                     <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest text-center w-16">
@@ -790,14 +845,46 @@ export default function SampleInputConfigPage() {
                           className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-all placeholder:text-slate-400"
                         />
                       </td>
-                      <td className="py-3.5 px-4">
-                        <input
-                          type="text"
-                          value={param.referenceRange || ""}
-                          onChange={(e) => handleInputReferenceRangeChange(index, e.target.value)}
-                          placeholder="e.g. 70 - 110, < 200, -"
-                          className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-all placeholder:text-slate-400"
-                        />
+                      <td className="py-3.5 px-4 align-top">
+                        {(() => {
+                          const ranges = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
+                            ? param.referenceRanges
+                            : (param.referenceRange ? param.referenceRange.split("\n") : ["-"]);
+
+                          return (
+                            <div className="space-y-1.5">
+                              {ranges.map((rangeVal, rIdx) => (
+                                <div key={rIdx} className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    value={rangeVal === "-" && ranges.length > 1 ? "" : rangeVal}
+                                    onChange={(e) => handleInputReferenceRangeChange(index, rIdx, e.target.value)}
+                                    placeholder={rIdx === 0 ? "e.g. Adult: 70 - 110, < 200, -" : "e.g. Child: 60 - 100"}
+                                    className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-all placeholder:text-slate-400"
+                                  />
+                                  {ranges.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveReferenceRangeInput(index, rIdx)}
+                                      className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer shrink-0"
+                                      title="Remove this reference range line"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => handleAddReferenceRangeInput(index)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 rounded-lg transition-colors cursor-pointer border border-blue-200/60 dark:border-blue-800/60"
+                              >
+                                <Plus className="w-3 h-3" />
+                                Add Range Line
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <button
