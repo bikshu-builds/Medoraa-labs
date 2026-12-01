@@ -573,6 +573,8 @@ function evaluateFormulaChain(formulas, inputValues = {}, executionOrder = null)
       outputs[key] = {
         name: formula.outputName,
         unit: formula.unit || "",
+        referenceRange: formula.referenceRange || "-",
+        referenceRanges: Array.isArray(formula.referenceRanges) ? formula.referenceRanges : undefined,
         value: rounded,
       };
     } catch (err) {
@@ -580,6 +582,8 @@ function evaluateFormulaChain(formulas, inputValues = {}, executionOrder = null)
       outputs[key] = {
         name: formula.outputName,
         unit: formula.unit || "",
+        referenceRange: formula.referenceRange || "-",
+        referenceRanges: Array.isArray(formula.referenceRanges) ? formula.referenceRanges : undefined,
         value: null,
         error: err.message,
       };

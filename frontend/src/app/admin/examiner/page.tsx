@@ -48,6 +48,8 @@ interface CalculatedOutputItem {
     name: string;
     value: any;
     unit: string;
+    referenceRange?: string;
+    referenceRanges?: string[];
     error?: string | null;
 }
 
@@ -80,6 +82,8 @@ interface FormulaDef {
     outputKey: string;
     outputName: string;
     unit: string;
+    referenceRange?: string;
+    referenceRanges?: string[];
     expression: string;
 }
 
@@ -1551,21 +1555,6 @@ export default function ExaminerDashboard() {
                                                         <div className="p-4 bg-white border border-slate-200 rounded-xl space-y-4 shadow-sm">
                                                             {isDynamic ? (
                                                                 <>
-                                                                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                                                                        <div className="flex items-center gap-2">
-                                                                            <Calculator className="w-4 h-4 text-indigo-600" />
-                                                                            <span className="text-xs font-black text-slate-900">
-                                                                                {item.testName} – Multi-Parameter & Formula Calculation
-                                                                            </span>
-                                                                            <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200 uppercase tracking-wider">
-                                                                                Formula Test
-                                                                            </span>
-                                                                        </div>
-                                                                        <span className="text-[11px] font-bold text-slate-500">
-                                                                            Ref: {item.referenceRange || "-"}
-                                                                        </span>
-                                                                    </div>
-
                                                                     {/* Section 1: Inputs Grid */}
                                                                     <div>
                                                                         <div className="flex items-center justify-between mb-2.5">
@@ -1668,33 +1657,44 @@ export default function ExaminerDashboard() {
                                                                                     const outItem = item.calculatedOutputs?.find(co => co.key === formula.outputKey);
                                                                                     const calculatedVal = outItem?.value ?? item.calculatedValues?.[formula.outputKey];
                                                                                     const hasVal = calculatedVal !== undefined && calculatedVal !== null && !isNaN(Number(calculatedVal));
+                                                                                    const calcRefRange = outItem?.referenceRange && outItem.referenceRange !== "-"
+                                                                                        ? outItem.referenceRange
+                                                                                        : (formula.referenceRange && formula.referenceRange !== "-" ? formula.referenceRange : "");
 
                                                                                     return (
                                                                                         <div
                                                                                             key={formula.outputKey}
                                                                                             className={cn(
-                                                                                                "p-3 rounded-lg border flex items-center justify-between transition-all",
+                                                                                                "p-3 rounded-lg border flex flex-col justify-between gap-1.5 transition-all",
                                                                                                 hasVal
                                                                                                     ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
                                                                                                     : "bg-slate-50 border-slate-200 text-slate-500"
                                                                                             )}
                                                                                         >
-                                                                                            <div>
-                                                                                                <div className="text-[11px] font-black text-slate-700">
-                                                                                                    {formula.outputName}
+                                                                                            <div className="flex items-center justify-between gap-2">
+                                                                                                <div>
+                                                                                                    <div className="text-[11px] font-black text-slate-700">
+                                                                                                        {formula.outputName}
+                                                                                                    </div>
+                                                                                                    <div className="text-[10px] font-mono text-slate-400">
+                                                                                                        {formula.expression}
+                                                                                                    </div>
                                                                                                 </div>
-                                                                                                <div className="text-[10px] font-mono text-slate-400">
-                                                                                                    {formula.expression}
+                                                                                                <div className="text-right">
+                                                                                                    <div className="text-sm font-black font-mono">
+                                                                                                        {hasVal ? calculatedVal : "—"}
+                                                                                                    </div>
+                                                                                                    <div className="text-[10px] font-bold text-slate-400">
+                                                                                                        {formula.unit || "-"}
+                                                                                                    </div>
                                                                                                 </div>
                                                                                             </div>
-                                                                                            <div className="text-right">
-                                                                                                <div className="text-sm font-black font-mono">
-                                                                                                    {hasVal ? calculatedVal : "—"}
+                                                                                            {calcRefRange && (
+                                                                                                <div className="text-[10px] font-semibold text-slate-500 pt-1 border-t border-slate-200/60">
+                                                                                                    <span className="uppercase tracking-wider text-[9px] text-slate-400 font-extrabold mr-1">Ref:</span>
+                                                                                                    <span className="font-mono text-slate-700 whitespace-pre-line">{calcRefRange}</span>
                                                                                                 </div>
-                                                                                                <div className="text-[10px] font-bold text-slate-400">
-                                                                                                    {formula.unit || "-"}
-                                                                                                </div>
-                                                                                            </div>
+                                                                                            )}
                                                                                         </div>
                                                                                     );
                                                                                 })}
@@ -1705,15 +1705,6 @@ export default function ExaminerDashboard() {
                                                             ) : (
                                                                 /* Standard Non-Dynamic Test Direct Entry */
                                                                 <div className="space-y-3">
-                                                                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                                                                        <span className="text-xs font-black text-slate-900">
-                                                                            {item.testName} – Direct Observation Entry
-                                                                        </span>
-                                                                        <span className="text-[11px] font-bold text-slate-500">
-                                                                            Standard Test Parameter
-                                                                        </span>
-                                                                    </div>
-
                                                                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                                                         <div>
                                                                             <label className="text-[10px] font-black uppercase tracking-wider text-slate-600 block mb-1">

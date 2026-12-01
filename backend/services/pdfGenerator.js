@@ -165,8 +165,9 @@ function getItemRowWeight(item) {
         : (itemObj._inputConfig && Array.isArray(itemObj._inputConfig.parameters) ? itemObj._inputConfig.parameters : null);
 
     const hasEnteredVals = inputVals && Object.keys(inputVals).some(k => inputVals[k] !== undefined && inputVals[k] !== null && String(inputVals[k]).trim() !== "");
+    const hasCalcOutputs = Array.isArray(itemObj.calculatedOutputs) && itemObj.calculatedOutputs.some(co => co && co.value !== undefined && co.value !== null && !co.error);
 
-    if (params && params.length > 1 && hasEnteredVals) {
+    if (params && (params.length > 1 || hasCalcOutputs) && hasEnteredVals) {
         let count = 1; // test name header
         let lastSub = null;
         params.forEach(p => {
@@ -209,8 +210,9 @@ function renderTestResultItem(item) {
         : (itemObj._inputConfig && Array.isArray(itemObj._inputConfig.parameters) ? itemObj._inputConfig.parameters : null);
 
     const hasEnteredInputValues = inputValues && Object.keys(inputValues).some(k => inputValues[k] !== undefined && inputValues[k] !== null && String(inputValues[k]).trim() !== "");
+    const hasCalcOutputs = Array.isArray(itemObj.calculatedOutputs) && itemObj.calculatedOutputs.some(co => co && co.value !== undefined && co.value !== null && !co.error);
 
-    if (parameters && parameters.length > 1 && hasEnteredInputValues) {
+    if (parameters && (parameters.length > 1 || hasCalcOutputs) && hasEnteredInputValues) {
         const rows = [];
 
         // 1. First Side Heading: Test Name
@@ -259,11 +261,14 @@ function renderTestResultItem(item) {
             itemObj.calculatedOutputs.forEach(calc => {
                 if (calc.value !== undefined && calc.value !== null && !calc.error) {
                     const unitStr = (calc.unit && calc.unit !== "-") ? ` ${calc.unit}` : "";
+                    const calcRefRangeStr = Array.isArray(calc.referenceRanges) && calc.referenceRanges.length > 0
+                        ? calc.referenceRanges.join("<br/>")
+                        : (calc.referenceRange ? String(calc.referenceRange).replace(/\r\n|\r|\n/g, "<br/>") : "-");
                     rows.push(`
                         <tr class="param-row">
                             <td class="param-indent" style="font-weight: 700; color: #312e81;">${calc.name}</td>
                             <td class="result-val" style="color: #312e81;">${calc.value}${unitStr}</td>
-                            <td class="ref-range">-</td>
+                            <td class="ref-range">${calcRefRangeStr || "-"}</td>
                         </tr>
                     `);
                 }

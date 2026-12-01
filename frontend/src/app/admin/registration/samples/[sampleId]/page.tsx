@@ -36,6 +36,8 @@ interface FormulaRow {
   outputKey: string;
   outputName: string;
   unit: string;
+  referenceRange: string;
+  referenceRanges?: string[];
   expression: string;
   isKeyCustomized?: boolean;
 }
@@ -160,13 +162,21 @@ export default function SampleInputConfigPage() {
         const rawFormulas = dataFormulas.data.formulas || [];
         if (rawFormulas.length > 0) {
           setFormulas(
-            rawFormulas.map((f: any) => ({
-              outputKey: f.outputKey || "",
-              outputName: f.outputName || "",
-              unit: f.unit || "-",
-              expression: f.expression || "",
-              isKeyCustomized: true,
-            }))
+            rawFormulas.map((f: any) => {
+              let ranges = Array.isArray(f.referenceRanges) && f.referenceRanges.length > 0
+                ? f.referenceRanges.map((r: any) => String(r || "").trim()).filter(Boolean)
+                : (f.referenceRange ? String(f.referenceRange).split("\n").map((r) => r.trim()).filter(Boolean) : []);
+              if (ranges.length === 0) ranges = ["-"];
+              return {
+                outputKey: f.outputKey || "",
+                outputName: f.outputName || "",
+                unit: f.unit || "-",
+                referenceRange: ranges.join("\n"),
+                referenceRanges: ranges,
+                expression: f.expression || "",
+                isKeyCustomized: true,
+              };
+            })
           );
         } else {
           setFormulas([]);
@@ -339,6 +349,8 @@ export default function SampleInputConfigPage() {
       outputName: defaultName,
       outputKey: toCamelCaseKey(defaultName, nextIdx, "calc"),
       unit: "-",
+      referenceRange: "-",
+      referenceRanges: ["-"],
       expression: "",
       isKeyCustomized: false,
     };
@@ -379,6 +391,52 @@ export default function SampleInputConfigPage() {
     setFormulas((prev) => {
       const updated = [...prev];
       updated[index] = { ...updated[index], unit: newUnit };
+      return updated;
+    });
+  };
+
+  const handleFormulaReferenceRangeChange = (formulaIndex: number, rangeIndex: number, newRange: string) => {
+    setFormulas((prev) => {
+      const updated = [...prev];
+      const formula = { ...updated[formulaIndex] };
+      const currentRanges = Array.isArray(formula.referenceRanges) && formula.referenceRanges.length > 0
+        ? [...formula.referenceRanges]
+        : (formula.referenceRange ? formula.referenceRange.split("\n") : ["-"]);
+      currentRanges[rangeIndex] = newRange;
+      formula.referenceRanges = currentRanges;
+      formula.referenceRange = currentRanges.join("\n");
+      updated[formulaIndex] = formula;
+      return updated;
+    });
+  };
+
+  const handleAddFormulaReferenceRangeInput = (formulaIndex: number) => {
+    setFormulas((prev) => {
+      const updated = [...prev];
+      const formula = { ...updated[formulaIndex] };
+      const currentRanges = Array.isArray(formula.referenceRanges) && formula.referenceRanges.length > 0
+        ? [...formula.referenceRanges]
+        : (formula.referenceRange ? formula.referenceRange.split("\n") : ["-"]);
+      currentRanges.push("");
+      formula.referenceRanges = currentRanges;
+      formula.referenceRange = currentRanges.join("\n");
+      updated[formulaIndex] = formula;
+      return updated;
+    });
+  };
+
+  const handleRemoveFormulaReferenceRangeInput = (formulaIndex: number, rangeIndex: number) => {
+    setFormulas((prev) => {
+      const updated = [...prev];
+      const formula = { ...updated[formulaIndex] };
+      const currentRanges = Array.isArray(formula.referenceRanges) && formula.referenceRanges.length > 0
+        ? [...formula.referenceRanges]
+        : (formula.referenceRange ? formula.referenceRange.split("\n") : ["-"]);
+      if (currentRanges.length <= 1) return prev;
+      currentRanges.splice(rangeIndex, 1);
+      formula.referenceRanges = currentRanges;
+      formula.referenceRange = currentRanges.join("\n");
+      updated[formulaIndex] = formula;
       return updated;
     });
   };
@@ -519,12 +577,20 @@ export default function SampleInputConfigPage() {
         },
         body: JSON.stringify({
           calculationType: formulas.length > 0 ? "CUSTOM" : "DIRECT",
-          formulas: formulas.map((f) => ({
-            outputName: f.outputName.trim(),
-            outputKey: f.outputKey.trim(),
-            unit: f.unit.trim() || "-",
-            expression: f.expression.trim(),
-          })),
+          formulas: formulas.map((f) => {
+            const rawRanges = Array.isArray(f.referenceRanges) && f.referenceRanges.length > 0
+              ? f.referenceRanges.map((r) => r.trim()).filter(Boolean)
+              : (f.referenceRange || "").split("\n").map((r) => r.trim()).filter(Boolean);
+            const finalRanges = rawRanges.length > 0 ? rawRanges : ["-"];
+            return {
+              outputName: f.outputName.trim(),
+              outputKey: f.outputKey.trim(),
+              unit: f.unit.trim() || "-",
+              referenceRange: finalRanges.join("\n"),
+              referenceRanges: finalRanges,
+              expression: f.expression.trim(),
+            };
+          }),
         }),
       });
 
@@ -564,12 +630,20 @@ export default function SampleInputConfigPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          formulas: formulas.map((f) => ({
-            outputName: f.outputName.trim(),
-            outputKey: f.outputKey.trim(),
-            unit: f.unit.trim() || "-",
-            expression: f.expression.trim(),
-          })),
+          formulas: formulas.map((f) => {
+            const rawRanges = Array.isArray(f.referenceRanges) && f.referenceRanges.length > 0
+              ? f.referenceRanges.map((r) => r.trim()).filter(Boolean)
+              : (f.referenceRange || "").split("\n").map((r) => r.trim()).filter(Boolean);
+            const finalRanges = rawRanges.length > 0 ? rawRanges : ["-"];
+            return {
+              outputName: f.outputName.trim(),
+              outputKey: f.outputKey.trim(),
+              unit: f.unit.trim() || "-",
+              referenceRange: finalRanges.join("\n"),
+              referenceRanges: finalRanges,
+              expression: f.expression.trim(),
+            };
+          }),
           values: testValues,
         }),
       });
@@ -1025,22 +1099,25 @@ export default function SampleInputConfigPage() {
             ) : (
               <div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[850px]">
+                  <table className="w-full text-left border-collapse min-w-[1050px]">
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
                         <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-12 text-center">
                           #
                         </th>
-                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-48">
+                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-44">
                           Output Name *
                         </th>
-                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-48">
+                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-40">
                           Output Key *
                         </th>
-                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-32">
+                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-28">
                           Unit
                         </th>
-                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
+                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-64">
+                          Reference Range
+                        </th>
+                        <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest min-w-[220px]">
                           Formula Expression *
                         </th>
                         <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest text-center w-16">
@@ -1085,7 +1162,7 @@ export default function SampleInputConfigPage() {
                               />
                             </td>
 
-                            <td className="py-3.5 px-3">
+                            <td className="py-3.5 px-3 align-top">
                               <input
                                 type="text"
                                 value={formula.unit}
@@ -1095,7 +1172,49 @@ export default function SampleInputConfigPage() {
                               />
                             </td>
 
-                            <td className="py-3.5 px-3">
+                            <td className="py-3.5 px-3 align-top" onClick={(e) => e.stopPropagation()}>
+                              {(() => {
+                                const ranges = Array.isArray(formula.referenceRanges) && formula.referenceRanges.length > 0
+                                  ? formula.referenceRanges
+                                  : (formula.referenceRange ? formula.referenceRange.split("\n") : ["-"]);
+
+                                return (
+                                  <div className="space-y-1.5">
+                                    {ranges.map((rangeVal, rIdx) => (
+                                      <div key={rIdx} className="flex items-center gap-1.5">
+                                        <input
+                                          type="text"
+                                          value={rangeVal === "-" && ranges.length > 1 ? "" : rangeVal}
+                                          onChange={(e) => handleFormulaReferenceRangeChange(index, rIdx, e.target.value)}
+                                          placeholder={rIdx === 0 ? "e.g. < 30, 0 - 100, -" : "e.g. Female: 10 - 50"}
+                                          className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-slate-900 transition-all placeholder:text-slate-400"
+                                        />
+                                        {ranges.length > 1 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRemoveFormulaReferenceRangeInput(index, rIdx)}
+                                            className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer shrink-0"
+                                            title="Remove this reference range line"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAddFormulaReferenceRangeInput(index)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50/70 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 rounded-lg transition-colors cursor-pointer border border-blue-200/60 dark:border-blue-800/60"
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                      Add Range Line
+                                    </button>
+                                  </div>
+                                );
+                              })()}
+                            </td>
+
+                            <td className="py-3.5 px-3 align-top">
                               <input
                                 type="text"
                                 value={formula.expression}
@@ -1258,6 +1377,11 @@ export default function SampleInputConfigPage() {
                                 {data.unit}
                               </span>
                             </div>
+                            {data.referenceRange && data.referenceRange !== "-" && (
+                              <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 mt-1 whitespace-pre-line">
+                                Ref: {data.referenceRange}
+                              </div>
+                            )}
                           </div>
                           {data.error && (
                             <span className="text-[10px] text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded">

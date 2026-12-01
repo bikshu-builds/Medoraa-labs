@@ -61,7 +61,15 @@ interface TestResultEntry {
     notes?: string;
     inputValues?: Record<string, string>;
     calculatedValues?: Record<string, any>;
-    calculatedOutputs?: { key: string; name: string; value: any; unit: string; error?: string }[];
+    calculatedOutputs?: {
+        key: string;
+        name: string;
+        value: any;
+        unit: string;
+        referenceRange?: string;
+        referenceRanges?: string[];
+        error?: string;
+    }[];
     configSnapshot?: {
         parameters?: DynamicParamDef[];
         formulas?: any[];
@@ -503,6 +511,92 @@ export default function AuthorizationDashboard() {
                 });
             }
             copy[testIndex] = { ...item, configSnapshot: snapshot };
+            return copy;
+        });
+    };
+
+    const getCalcDefaultRanges = (item: TestResultEntry, calc: any): string[] => {
+        if (Array.isArray(calc.referenceRanges) && calc.referenceRanges.length > 0) {
+            return calc.referenceRanges;
+        }
+        if (calc.referenceRange && calc.referenceRange !== "-") {
+            return String(calc.referenceRange).split("\n");
+        }
+        const testId = item.testId ? String(item.testId) : "";
+        const formulaDef = testId
+            ? testConfigs[testId]?.calculationConfig?.formulas?.find((f: any) => f.outputKey === calc.key)
+            : null;
+        if (formulaDef) {
+            if (Array.isArray(formulaDef.referenceRanges) && formulaDef.referenceRanges.length > 0) {
+                return formulaDef.referenceRanges;
+            }
+            if (formulaDef.referenceRange && formulaDef.referenceRange !== "-") {
+                return String(formulaDef.referenceRange).split("\n");
+            }
+        }
+        return ["-"];
+    };
+
+    const handleCalcRangeChange = (testIndex: number, calcKey: string, newRange: string, rangeIndex: number) => {
+        setEditableResults(prev => {
+            const copy = [...prev];
+            const item = copy[testIndex];
+            if (Array.isArray(item.calculatedOutputs)) {
+                const updatedOutputs = item.calculatedOutputs.map((c: any) => {
+                    if (c.key !== calcKey) return c;
+                    const currentRanges = [...getCalcDefaultRanges(item, c)];
+                    currentRanges[rangeIndex] = newRange;
+                    return {
+                        ...c,
+                        referenceRanges: currentRanges,
+                        referenceRange: currentRanges.join("\n")
+                    };
+                });
+                copy[testIndex] = { ...item, calculatedOutputs: updatedOutputs };
+            }
+            return copy;
+        });
+    };
+
+    const handleAddCalcRangeLine = (testIndex: number, calcKey: string) => {
+        setEditableResults(prev => {
+            const copy = [...prev];
+            const item = copy[testIndex];
+            if (Array.isArray(item.calculatedOutputs)) {
+                const updatedOutputs = item.calculatedOutputs.map((c: any) => {
+                    if (c.key !== calcKey) return c;
+                    const currentRanges = [...getCalcDefaultRanges(item, c)];
+                    currentRanges.push("");
+                    return {
+                        ...c,
+                        referenceRanges: currentRanges,
+                        referenceRange: currentRanges.join("\n")
+                    };
+                });
+                copy[testIndex] = { ...item, calculatedOutputs: updatedOutputs };
+            }
+            return copy;
+        });
+    };
+
+    const handleRemoveCalcRangeLine = (testIndex: number, calcKey: string, rangeIndex: number) => {
+        setEditableResults(prev => {
+            const copy = [...prev];
+            const item = copy[testIndex];
+            if (Array.isArray(item.calculatedOutputs)) {
+                const updatedOutputs = item.calculatedOutputs.map((c: any) => {
+                    if (c.key !== calcKey) return c;
+                    const currentRanges = [...getCalcDefaultRanges(item, c)];
+                    if (currentRanges.length <= 1) return c;
+                    currentRanges.splice(rangeIndex, 1);
+                    return {
+                        ...c,
+                        referenceRanges: currentRanges,
+                        referenceRange: currentRanges.join("\n")
+                    };
+                });
+                copy[testIndex] = { ...item, calculatedOutputs: updatedOutputs };
+            }
             return copy;
         });
     };
@@ -1026,7 +1120,8 @@ export default function AuthorizationDashboard() {
                                 {editableResults.length > 0 ? (
                                     editableResults.map((item, idx) => {
                                         const params = getInputParameters(item);
-                                        const isMultiInput = params.length > 1;
+                                        const hasCalcs = Array.isArray(item.calculatedOutputs) && item.calculatedOutputs.length > 0;
+                                        const isMultiInput = params.length > 1 || hasCalcs;
 
                                         if (isMultiInput) {
                                             return (
@@ -1178,8 +1273,43 @@ export default function AuthorizationDashboard() {
                                                                 {calc.unit || "-"}
                                                             </td>
 
-                                                            <td className="py-2.5 px-3 align-middle text-xs font-semibold text-slate-600">
-                                                                -
+                                                            <td className="py-2.5 px-3 align-top">
+                                                                {(() => {
+                                                                    const ranges = getCalcDefaultRanges(item, calc);
+                                                                    return (
+                                                                        <div className="space-y-1.5 min-w-[200px]">
+                                                                            {ranges.map((rangeVal: string, rIdx: number) => (
+                                                                                <div key={rIdx} className="flex items-center gap-1.5">
+                                                                                    <input
+                                                                                        type="text"
+                                                                                        placeholder={rIdx === 0 ? "Reference Range" : `Range ${rIdx + 1}`}
+                                                                                        value={rangeVal === "-" && ranges.length > 1 ? "" : rangeVal}
+                                                                                        onChange={(e) => handleCalcRangeChange(idx, calc.key, e.target.value, rIdx)}
+                                                                                        className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-700 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
+                                                                                    />
+                                                                                    {ranges.length > 1 && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => handleRemoveCalcRangeLine(idx, calc.key, rIdx)}
+                                                                                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer shrink-0"
+                                                                                            title="Remove this reference range line"
+                                                                                        >
+                                                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                                                        </button>
+                                                                                    )}
+                                                                                </div>
+                                                                            ))}
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => handleAddCalcRangeLine(idx, calc.key)}
+                                                                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded transition-colors cursor-pointer border border-amber-200"
+                                                                            >
+                                                                                <Plus className="w-3 h-3" />
+                                                                                Add Range Line
+                                                                            </button>
+                                                                        </div>
+                                                                    );
+                                                                })()}
                                                             </td>
 
                                                             <td className="py-2.5 px-3 text-right align-middle">

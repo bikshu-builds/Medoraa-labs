@@ -220,6 +220,8 @@ const patientRegistrationSchema = new mongoose.Schema(
             name: { type: String, trim: true },
             value: { type: mongoose.Schema.Types.Mixed },
             unit: { type: String, trim: true, default: "" },
+            referenceRange: { type: String, trim: true, default: "-" },
+            referenceRanges: { type: [String], default: undefined },
             error: { type: String, trim: true, default: null },
           },
         ],

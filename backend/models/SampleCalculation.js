@@ -17,6 +17,15 @@ const formulaSchema = new mongoose.Schema(
       default: "-",
       trim: true,
     },
+    referenceRange: {
+      type: String,
+      default: "-",
+      trim: true,
+    },
+    referenceRanges: {
+      type: [String],
+      default: undefined,
+    },
     expression: {
       type: String,
       required: true,

@@ -20,7 +20,10 @@ import {
     ChevronLeft,
     ChevronRight,
     ChevronDown,
-    Filter
+    Filter,
+    ArrowUpDown,
+    ArrowUp,
+    ArrowDown
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import ManageInputFieldsModal from "@/app/admin/components/ManageInputFieldsModal";
@@ -80,10 +83,12 @@ export default function SamplesDirectoryPage() {
     const [doctors, setDoctors] = useState<DoctorItem[]>([]);
     const [doctorPricingForm, setDoctorPricingForm] = useState<{ [doctorId: string]: { labPrice: string; patientPrice: string } }>({});
 
-    // Filtering states for Samples Module
+    // Filtering & sorting states for Samples Module
     const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
     const [selectedOrgan, setSelectedOrgan] = useState<string>("ALL");
     const [selectedContainer, setSelectedContainer] = useState<string>("ALL");
+    const [selectedUnits, setSelectedUnits] = useState<string>("ALL");
+    const [snoSortOrder, setSnoSortOrder] = useState<"DEFAULT" | "ASC" | "DESC">("DEFAULT");
     const [selectedPricingStatus, setSelectedPricingStatus] = useState<"ALL" | "WITH_DOCTOR_RATES" | "STANDARD_ONLY">("ALL");
 
     // Doctor Column Accordion: exclusively one doctor column open at a time (or null if all closed)
@@ -681,8 +686,28 @@ export default function SamplesDirectoryPage() {
         return Array.from(set).sort((a, b) => a.localeCompare(b));
     }, [samples]);
 
+    const unitsList = useMemo(() => {
+        const set = new Set<string>();
+        samples.forEach(s => {
+            const unitVal = (s.units || "").trim();
+            if (unitVal && unitVal !== "-") set.add(unitVal);
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }, [samples]);
+
+    const hasEmptyUnits = useMemo(() => {
+        return samples.some(s => {
+            const unitVal = (s.units || "").trim();
+            return !unitVal || unitVal === "-";
+        });
+    }, [samples]);
+
+    const toggleSnoSort = () => {
+        setSnoSortOrder(prev => prev === "DEFAULT" ? "ASC" : prev === "ASC" ? "DESC" : "DEFAULT");
+    };
+
     const filteredSamples = useMemo(() => {
-        return samples.filter(sample => {
+        const filtered = samples.filter(sample => {
             const q = searchQuery.trim().toLowerCase();
             const matchesSearch = !q || (
                 (sample.testName || "").toLowerCase().includes(q) ||
@@ -691,6 +716,7 @@ export default function SamplesDirectoryPage() {
                 (sample.method || "").toLowerCase().includes(q) ||
                 (sample.container || "").toLowerCase().includes(q) ||
                 (sample.sampleUsedForTest || "").toLowerCase().includes(q) ||
+                (sample.units || "").toLowerCase().includes(q) ||
                 (sample.slno || "").toLowerCase().includes(q)
             );
 
@@ -703,6 +729,12 @@ export default function SamplesDirectoryPage() {
             const matchesContainer = selectedContainer === "ALL" ||
                 (sample.container || "").toLowerCase().trim() === selectedContainer.toLowerCase().trim();
 
+            const sampleUnit = (sample.units || "").trim();
+            const matchesUnits = selectedUnits === "ALL" ||
+                (selectedUnits === "NO_UNIT"
+                    ? (!sampleUnit || sampleUnit === "-")
+                    : sampleUnit.toLowerCase() === selectedUnits.toLowerCase().trim());
+
             const hasDoctorRates = Array.isArray(sample.doctorPricing) && sample.doctorPricing.some(dp => 
                 (dp.labPrice && dp.labPrice !== "-") || (dp.patientPrice && dp.patientPrice !== "-")
             );
@@ -711,22 +743,42 @@ export default function SamplesDirectoryPage() {
                 (selectedPricingStatus === "WITH_DOCTOR_RATES" && hasDoctorRates) ||
                 (selectedPricingStatus === "STANDARD_ONLY" && !hasDoctorRates);
 
-            return matchesSearch && matchesCategory && matchesOrgan && matchesContainer && matchesPricingStatus;
+            return matchesSearch && matchesCategory && matchesOrgan && matchesContainer && matchesUnits && matchesPricingStatus;
         });
-    }, [samples, searchQuery, selectedCategory, selectedOrgan, selectedContainer, selectedPricingStatus]);
+
+        if (snoSortOrder === "DEFAULT") {
+            return filtered;
+        }
+
+        return [...filtered].sort((a, b) => {
+            const aVal = (a.slno || "").trim();
+            const bVal = (b.slno || "").trim();
+            const aEmpty = !aVal || aVal === "-";
+            const bEmpty = !bVal || bVal === "-";
+            if (aEmpty && bEmpty) return 0;
+            if (aEmpty) return 1;
+            if (bEmpty) return -1;
+            const cmp = aVal.localeCompare(bVal, undefined, { numeric: true, sensitivity: "base" });
+            return snoSortOrder === "ASC" ? cmp : -cmp;
+        });
+    }, [samples, searchQuery, selectedCategory, selectedOrgan, selectedContainer, selectedUnits, selectedPricingStatus, snoSortOrder]);
 
     const hasActiveFilters = searchQuery.trim() !== "" ||
         selectedCategory !== "ALL" ||
         selectedOrgan !== "ALL" ||
         selectedContainer !== "ALL" ||
-        selectedPricingStatus !== "ALL";
+        selectedUnits !== "ALL" ||
+        selectedPricingStatus !== "ALL" ||
+        snoSortOrder !== "DEFAULT";
 
     const resetFilters = () => {
         setSearchQuery("");
         setSelectedCategory("ALL");
         setSelectedOrgan("ALL");
         setSelectedContainer("ALL");
+        setSelectedUnits("ALL");
         setSelectedPricingStatus("ALL");
+        setSnoSortOrder("DEFAULT");
     };
 
     // Staging Preview UI
@@ -1247,6 +1299,50 @@ export default function SamplesDirectoryPage() {
                             </div>
                         )}
 
+                        {/* Units Filter Dropdown Pill */}
+                        {(unitsList.length > 0 || hasEmptyUnits) && (
+                            <div className="relative">
+                                <select
+                                    value={selectedUnits}
+                                    onChange={(e) => setSelectedUnits(e.target.value)}
+                                    className={cn(
+                                        "pl-3 pr-7 py-2 text-xs font-bold rounded-xl border transition-all appearance-none cursor-pointer outline-none focus:ring-2 focus:ring-blue-500",
+                                        selectedUnits !== "ALL"
+                                            ? "bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800 font-extrabold"
+                                            : "bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    )}
+                                >
+                                    <option value="ALL">Units: All</option>
+                                    {unitsList.map(unit => (
+                                        <option key={unit} value={unit}>Units: {unit}</option>
+                                    ))}
+                                    {hasEmptyUnits && (
+                                        <option value="NO_UNIT">Units: None (-)</option>
+                                    )}
+                                </select>
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            </div>
+                        )}
+
+                        {/* Sl No Sort Dropdown Pill */}
+                        <div className="relative">
+                            <select
+                                value={snoSortOrder}
+                                onChange={(e) => setSnoSortOrder(e.target.value as "DEFAULT" | "ASC" | "DESC")}
+                                className={cn(
+                                    "pl-3 pr-7 py-2 text-xs font-bold rounded-xl border transition-all appearance-none cursor-pointer outline-none focus:ring-2 focus:ring-blue-500",
+                                    snoSortOrder !== "DEFAULT"
+                                        ? "bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800 font-extrabold"
+                                        : "bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                )}
+                            >
+                                <option value="DEFAULT">Sort S.No: Default</option>
+                                <option value="ASC">Sort S.No: 1 → 9 (Asc)</option>
+                                <option value="DESC">Sort S.No: 9 → 1 (Desc)</option>
+                            </select>
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+
                         {/* Doctor Column Quick Selector Pill */}
                         {doctors.length > 0 && (
                             <div className="relative">
@@ -1317,7 +1413,27 @@ export default function SamplesDirectoryPage() {
                     <table className="w-full text-left border-collapse min-w-[1000px]">
                         <thead>
                             <tr className="bg-slate-50 dark:bg-slate-800/40 border-b border-slate-200/60 dark:border-slate-800">
-                                <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-16">Sl No</th>
+                                <th
+                                    onClick={toggleSnoSort}
+                                    className={cn(
+                                        "py-3 px-4 text-[10px] font-black uppercase tracking-widest w-20 cursor-pointer select-none transition-colors hover:bg-slate-100 dark:hover:bg-slate-800/80",
+                                        snoSortOrder !== "DEFAULT"
+                                            ? "text-blue-600 dark:text-blue-400"
+                                            : "text-slate-500 dark:text-slate-400"
+                                    )}
+                                    title="Click to sort by Sl No (Default → Ascending → Descending)"
+                                >
+                                    <div className="inline-flex items-center gap-1">
+                                        <span>Sl No</span>
+                                        {snoSortOrder === "ASC" ? (
+                                            <ArrowUp className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                                        ) : snoSortOrder === "DESC" ? (
+                                            <ArrowDown className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                                        ) : (
+                                            <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                        )}
+                                    </div>
+                                </th>
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Test Name</th>
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Organ</th>
                                 <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">Category</th>

@@ -440,12 +440,24 @@ exports.updateRegistrationAuthorization = async (req, res) => {
               for (const key of evalRes.executionOrder) {
                 const out = evalRes.outputs[key];
                 if (out) {
+                  const existingCalc = Array.isArray(item.calculatedOutputs)
+                    ? item.calculatedOutputs.find((co) => co.key === key)
+                    : null;
+                  const refRanges = (existingCalc && Array.isArray(existingCalc.referenceRanges) && existingCalc.referenceRanges.length > 0)
+                    ? existingCalc.referenceRanges
+                    : (Array.isArray(out.referenceRanges) && out.referenceRanges.length > 0 ? out.referenceRanges : undefined);
+                  const refRange = (existingCalc && existingCalc.referenceRange !== undefined && existingCalc.referenceRange !== "")
+                    ? existingCalc.referenceRange
+                    : (out.referenceRange || (refRanges ? refRanges.join("\n") : "-"));
+
                   calculatedValues[key] = out.value;
                   calculatedOutputs.push({
                     key,
                     name: out.name,
                     value: out.value,
                     unit: out.unit || "",
+                    referenceRange: refRange || "-",
+                    referenceRanges: refRanges,
                     error: out.error || null,
                   });
                 }
@@ -593,6 +605,8 @@ exports.calculateTestFormulas = async (req, res) => {
           name: out.name,
           value: out.value,
           unit: out.unit || "",
+          referenceRange: out.referenceRange || "-",
+          referenceRanges: Array.isArray(out.referenceRanges) ? out.referenceRanges : undefined,
           error: out.error || null,
         });
       }
@@ -678,16 +692,16 @@ exports.downloadReportPDF = async (req, res) => {
   const tTotalStart = isTiming ? performance.now() : 0;
   const timing = isTiming
     ? {
-        reqId: crypto.randomBytes(4).toString("hex"),
-        stages: {},
-        currentStage: "dbQuery",
-        browserStatus: null,
-        duplexRan: false,
-        htmlSizeKb: null,
-        pdfSizeKb: null,
-        pageCount: null,
-        failedStage: null,
-      }
+      reqId: crypto.randomBytes(4).toString("hex"),
+      stages: {},
+      currentStage: "dbQuery",
+      browserStatus: null,
+      duplexRan: false,
+      htmlSizeKb: null,
+      pdfSizeKb: null,
+      pageCount: null,
+      failedStage: null,
+    }
     : null;
 
   try {
@@ -721,9 +735,15 @@ exports.downloadReportPDF = async (req, res) => {
       .filter(Boolean);
 
     if (testIds.length > 0) {
-      const inputConfigs = await SampleInputConfig.find({ sampleId: { $in: testIds } }).lean();
+      const [inputConfigs, calcConfigs] = await Promise.all([
+        SampleInputConfig.find({ sampleId: { $in: testIds } }).lean(),
+        SampleCalculation.find({ sampleId: { $in: testIds } }).lean(),
+      ]);
       const configMap = {};
       inputConfigs.forEach(c => { configMap[String(c.sampleId)] = c; });
+      const calcMap = {};
+      calcConfigs.forEach(c => { calcMap[String(c.sampleId)] = c; });
+
       (registration.testResults || []).forEach(tr => {
         const tid = tr.testId ? String(tr.testId._id || tr.testId) : null;
         if (tid && configMap[tid]) {
@@ -741,6 +761,21 @@ exports.downloadReportPDF = async (req, res) => {
               }
             });
           }
+        }
+        if (tid && calcMap[tid] && Array.isArray(tr.calculatedOutputs) && Array.isArray(calcMap[tid].formulas)) {
+          tr.calculatedOutputs.forEach(co => {
+            const matchedFormula = calcMap[tid].formulas.find(f => f.outputKey === co.key);
+            if (matchedFormula) {
+              if (!co.referenceRange || co.referenceRange === "-") {
+                if (matchedFormula.referenceRange && matchedFormula.referenceRange !== "-") {
+                  co.referenceRange = matchedFormula.referenceRange;
+                }
+              }
+              if ((!co.referenceRanges || co.referenceRanges.length === 0 || (co.referenceRanges.length === 1 && co.referenceRanges[0] === "-")) && Array.isArray(matchedFormula.referenceRanges) && matchedFormula.referenceRanges.length > 0) {
+                co.referenceRanges = matchedFormula.referenceRanges;
+              }
+            }
+          });
         }
       });
     }
@@ -955,17 +990,17 @@ exports.downloadReceiptPDF = async (req, res) => {
   const tTotalStart = isTiming ? performance.now() : 0;
   const timing = isTiming
     ? {
-        reqId: crypto.randomBytes(4).toString("hex"),
-        type: "receipt",
-        stages: {},
-        currentStage: "dbQuery",
-        browserStatus: null,
-        duplexRan: false,
-        htmlSizeKb: null,
-        pdfSizeKb: null,
-        pageCount: null,
-        failedStage: null,
-      }
+      reqId: crypto.randomBytes(4).toString("hex"),
+      type: "receipt",
+      stages: {},
+      currentStage: "dbQuery",
+      browserStatus: null,
+      duplexRan: false,
+      htmlSizeKb: null,
+      pdfSizeKb: null,
+      pageCount: null,
+      failedStage: null,
+    }
     : null;
 
   try {
@@ -1076,9 +1111,15 @@ exports.downloadReportHTML = async (req, res) => {
       .filter(Boolean);
 
     if (testIds.length > 0) {
-      const inputConfigs = await SampleInputConfig.find({ sampleId: { $in: testIds } }).lean();
+      const [inputConfigs, calcConfigs] = await Promise.all([
+        SampleInputConfig.find({ sampleId: { $in: testIds } }).lean(),
+        SampleCalculation.find({ sampleId: { $in: testIds } }).lean(),
+      ]);
       const configMap = {};
       inputConfigs.forEach(c => { configMap[String(c.sampleId)] = c; });
+      const calcMap = {};
+      calcConfigs.forEach(c => { calcMap[String(c.sampleId)] = c; });
+
       (registration.testResults || []).forEach(tr => {
         const tid = tr.testId ? String(tr.testId._id || tr.testId) : null;
         if (tid && configMap[tid]) {
@@ -1096,6 +1137,21 @@ exports.downloadReportHTML = async (req, res) => {
               }
             });
           }
+        }
+        if (tid && calcMap[tid] && Array.isArray(tr.calculatedOutputs) && Array.isArray(calcMap[tid].formulas)) {
+          tr.calculatedOutputs.forEach(co => {
+            const matchedFormula = calcMap[tid].formulas.find(f => f.outputKey === co.key);
+            if (matchedFormula) {
+              if (!co.referenceRange || co.referenceRange === "-") {
+                if (matchedFormula.referenceRange && matchedFormula.referenceRange !== "-") {
+                  co.referenceRange = matchedFormula.referenceRange;
+                }
+              }
+              if ((!co.referenceRanges || co.referenceRanges.length === 0 || (co.referenceRanges.length === 1 && co.referenceRanges[0] === "-")) && Array.isArray(matchedFormula.referenceRanges) && matchedFormula.referenceRanges.length > 0) {
+                co.referenceRanges = matchedFormula.referenceRanges;
+              }
+            }
+          });
         }
       });
     }

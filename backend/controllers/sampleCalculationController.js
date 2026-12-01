@@ -105,12 +105,28 @@ exports.saveSampleCalculation = async (req, res) => {
             : ["result"];
 
         // Clean formula rows
-        cleanFormulas = formulas.map((f) => ({
-          outputName: String(f.outputName || "").trim(),
-          outputKey: String(f.outputKey || "").trim(),
-          unit: f.unit ? String(f.unit).trim() : "-",
-          expression: String(f.expression || "").trim(),
-        }));
+        cleanFormulas = formulas.map((f) => {
+          let rawRanges = [];
+          if (Array.isArray(f.referenceRanges) && f.referenceRanges.length > 0) {
+            rawRanges = f.referenceRanges.map((r) => String(r || "").trim()).filter(Boolean);
+          } else if (f.referenceRange && String(f.referenceRange).trim() !== "") {
+            rawRanges = String(f.referenceRange)
+              .split("\n")
+              .map((r) => r.trim())
+              .filter(Boolean);
+          }
+          if (rawRanges.length === 0) {
+            rawRanges = ["-"];
+          }
+          return {
+            outputName: String(f.outputName || "").trim(),
+            outputKey: String(f.outputKey || "").trim(),
+            unit: f.unit ? String(f.unit).trim() : "-",
+            referenceRange: rawRanges.join("\n"),
+            referenceRanges: rawRanges,
+            expression: String(f.expression || "").trim(),
+          };
+        });
 
         // Perform strict validation: syntax, missing variables, duplicates, cycles
         const validation = validateFormulaChain(cleanFormulas, inputKeys);
@@ -197,6 +213,8 @@ exports.testSampleCalculation = async (req, res) => {
         outputName: f.outputName,
         expression: f.expression,
         unit: f.unit || "-",
+        referenceRange: f.referenceRange || "-",
+        referenceRanges: Array.isArray(f.referenceRanges) ? f.referenceRanges : undefined,
       })),
     });
   } catch (err) {
