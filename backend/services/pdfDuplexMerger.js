@@ -353,18 +353,19 @@ async function attachLetterheadAndDuplex(reportPdfBuffer, options = {}) {
     }
   }
 
-  // 4. Configure Duplex printing in PDF ViewerPreferences
+  // 4. Configure ViewerPreferences (only set Duplex flip when backside pages were actually merged)
   let viewerPreferences = mergedDoc.catalog.get(PDFName.of("ViewerPreferences"));
   if (!viewerPreferences || !(viewerPreferences instanceof PDFDict)) {
     viewerPreferences = mergedDoc.context.obj({});
     mergedDoc.catalog.set(PDFName.of("ViewerPreferences"), viewerPreferences);
   }
 
-  const firstFrontPage = reportDoc.getPage(0);
-  const isPortrait = firstFrontPage.getHeight() >= firstFrontPage.getWidth();
-  const duplexMode = isPortrait ? "DuplexFlipLongEdge" : "DuplexFlipShortEdge";
-
-  viewerPreferences.set(PDFName.of("Duplex"), PDFName.of(duplexMode));
+  if (canDuplex) {
+    const firstFrontPage = reportDoc.getPage(0);
+    const isPortrait = firstFrontPage.getHeight() >= firstFrontPage.getWidth();
+    const duplexMode = isPortrait ? "DuplexFlipLongEdge" : "DuplexFlipShortEdge";
+    viewerPreferences.set(PDFName.of("Duplex"), PDFName.of(duplexMode));
+  }
   viewerPreferences.set(PDFName.of("PrintScaling"), PDFName.of("None"));
 
   // 5. If autoPrint requested, embed print JavaScript

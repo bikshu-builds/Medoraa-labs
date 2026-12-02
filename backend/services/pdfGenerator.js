@@ -242,7 +242,6 @@ function renderTestResultItem(item) {
                 currentSubCategory = null;
             }
 
-            const unitStr = (param.unit && param.unit !== "-") ? ` ${param.unit}` : "";
             const refRangeStr = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
                 ? param.referenceRanges.join("<br/>")
                 : (param.referenceRange ? String(param.referenceRange).replace(/\n/g, "<br/>") : "-");
@@ -250,7 +249,7 @@ function renderTestResultItem(item) {
             rows.push(`
                 <tr class="param-row">
                     <td class="param-indent" style="font-weight: 500;">${param.name}</td>
-                    <td class="result-val">${val}${unitStr}</td>
+                    <td class="result-val">${val}</td>
                     <td class="ref-range">${refRangeStr || "-"}</td>
                 </tr>
             `);
@@ -260,14 +259,13 @@ function renderTestResultItem(item) {
         if (Array.isArray(itemObj.calculatedOutputs) && itemObj.calculatedOutputs.length > 0) {
             itemObj.calculatedOutputs.forEach(calc => {
                 if (calc.value !== undefined && calc.value !== null && !calc.error) {
-                    const unitStr = (calc.unit && calc.unit !== "-") ? ` ${calc.unit}` : "";
                     const calcRefRangeStr = Array.isArray(calc.referenceRanges) && calc.referenceRanges.length > 0
                         ? calc.referenceRanges.join("<br/>")
                         : (calc.referenceRange ? String(calc.referenceRange).replace(/\r\n|\r|\n/g, "<br/>") : "-");
                     rows.push(`
                         <tr class="param-row">
-                            <td class="param-indent" style="font-weight: 700; color: #312e81;">${calc.name}</td>
-                            <td class="result-val" style="color: #312e81;">${calc.value}${unitStr}</td>
+                            <td class="param-indent" style="font-weight: 500;">${calc.name}</td>
+                            <td class="result-val">${calc.value}</td>
                             <td class="ref-range">${calcRefRangeStr || "-"}</td>
                         </tr>
                     `);
@@ -286,7 +284,7 @@ function renderTestResultItem(item) {
     return `
         <tr>
             <td style="font-weight: 600;">${itemObj.testName}</td>
-            <td class="result-val">${itemObj.resultValue || "—"} ${itemObj.unit || ""}</td>
+            <td class="result-val">${itemObj.resultValue || "—"}</td>
             <td class="ref-range">${singleRefRangeStr || "-"}</td>
         </tr>
     `;
@@ -442,19 +440,46 @@ function buildPathologyReportHTML(record, options = {}) {
     const totalReportPages = reportPages.length;
 
     // Format sample text
-    let sampleTypeText = "Clot-Act, Urine";
+    let sampleTypeText = "";
     if (record.sampleReceived) {
         if (typeof record.sampleReceived === "string") {
             sampleTypeText = record.sampleReceived;
         } else if (typeof record.sampleReceived === "object") {
-            sampleTypeText = record.sampleReceived.sampleType || record.sampleReceived.transportMethod || "Clot-Act, Urine";
+            sampleTypeText = record.sampleReceived.sampleType || "";
         }
     }
+    if (!sampleTypeText && Array.isArray(record.tests) && record.tests.length > 0) {
+        const sampleTypes = Array.from(new Set(
+            record.tests
+                .map(t => (typeof t === "object" && t !== null)
+                    ? (t.container && t.container !== "-" ? t.container : (t.sampleUsedForTest && t.sampleUsedForTest !== "-" ? t.sampleUsedForTest : ""))
+                    : "")
+                .filter(Boolean)
+        ));
+        if (sampleTypes.length > 0) {
+            sampleTypeText = sampleTypes.join(", ");
+        }
+    }
+    if (!sampleTypeText) {
+        sampleTypeText = "Clot-Act, Urine";
+    }
 
-    const patientAge = record.age ? `${record.age.value} ${record.age.type}` : "N/A";
+    const patientAge = record.age ? `${record.age.value}${record.age.type ? ` ${record.age.type}` : ""}` : "N/A";
     const patientGender = record.gender || "N/A";
-    const sampleDrawnByText = record.sampleDrawnBy || record.sampleReceived?.person?.name || "Zedlabs, Eluru";
-    const reportIssuedDate = record.authorizedAt || record.registrationDate || todayDate;
+    const sampleDrawnByText = record.sampleDrawnBy || record.sampleReceived?.employee?.name || record.sampleReceived?.person?.name || "Medoraa Labs";
+    const sampleDateText = (record.registrationDate || todayDate.replace(/\//g, "-")).replace(/\//g, "-");
+    let reportDateText = todayDate.replace(/\//g, "-");
+    if (record.authorizedAt && typeof record.authorizedAt === "string") {
+        const parsedAuthDate = new Date(record.authorizedAt);
+        if (!isNaN(parsedAuthDate.getTime())) {
+            reportDateText = parsedAuthDate.toLocaleDateString("en-GB").replace(/\//g, "-");
+        } else {
+            const firstToken = record.authorizedAt.trim().split(/\s+/)[0];
+            if (firstToken) reportDateText = firstToken.replace(/\//g, "-");
+        }
+    } else if (record.registrationDate) {
+        reportDateText = sampleDateText;
+    }
     const pathologistName = record.authorizedBy || "Dr.Ravi Kumar Manyam";
 
     if (timing) {
@@ -575,41 +600,29 @@ function buildPathologyReportHTML(record, options = {}) {
                 flex-direction: column;
                 padding: 0 32px;
             }
-            /* Clean Patient Card matching Medoraa letterhead style */
-            .patient-card {
-                border: 1.5px solid #cbd5e1;
-                border-radius: 8px;
-                background: #ffffff;
-                margin: 16px 0 16px 0;
-                overflow: hidden;
+            /* 3x3 Patient Demographics Table matching report header layout */
+            .patient-info-table {
+                width: 100%;
+                border-collapse: collapse;
+                margin: 14px 0 14px 0;
+                font-family: 'Times New Roman', Georgia, serif;
+                font-size: 11px;
+                color: #000000;
+                background: transparent;
             }
-            .patient-card-row {
-                display: flex;
-                border-bottom: 1px solid #cbd5e1;
+            .patient-info-table td {
+                border: 1px solid #000000;
+                padding: 5px 8px;
+                vertical-align: middle;
+                line-height: 1.3;
             }
-            .patient-card-row.last-row {
-                border-bottom: none;
-            }
-            .patient-card-cell {
-                padding: 7px 14px;
-                box-sizing: border-box;
-            }
-            .patient-card-cell.with-divider {
-                border-right: 1px solid #cbd5e1;
-            }
-            .meta-label {
-                font-size: 9px;
+            .patient-info-label {
                 font-weight: 700;
-                color: #64748b;
-                letter-spacing: 0.5px;
-                text-transform: uppercase;
-                margin-bottom: 2px;
+                color: #000000;
             }
-            .meta-val {
-                font-size: 12.5px;
-                font-weight: 800;
-                color: #0f172a;
-                line-height: 1.25;
+            .patient-info-value {
+                font-weight: 400;
+                color: #000000;
             }
             /* Category Section Heading */
             .category-heading {
@@ -685,10 +698,14 @@ function buildPathologyReportHTML(record, options = {}) {
                 font-style: italic;
                 margin-bottom: 10px;
             }
-            /* Signature Block — Left Aligned (Orange Health Labs style) */
+            /* Signature Block — Right Aligned */
             .signature-section {
                 margin-top: 24px;
                 margin-bottom: 10px;
+                display: flex;
+                flex-direction: column;
+                align-items: flex-end;
+                text-align: right;
             }
             .approved-label {
                 font-size: 9.5px;
@@ -699,7 +716,8 @@ function buildPathologyReportHTML(record, options = {}) {
                 margin-bottom: 2px;
             }
             .sig-img-container {
-                display: block;
+                display: flex;
+                justify-content: flex-end;
                 margin: 2px 0 3px 0;
             }
             .sig-image {
@@ -772,39 +790,26 @@ function buildPathologyReportHTML(record, options = {}) {
                     <!-- Content -->
                     <div class="report-content">
                         <div>
-                            <!-- Patient Demographics Card -->
-                            <div class="patient-card">
-                                <div class="patient-card-row">
-                                    <div class="patient-card-cell with-divider" style="width: 50%;">
-                                        <div class="meta-label">REGISTRATION NO.</div>
-                                        <div class="meta-val">${record.registrationNumber}</div>
-                                    </div>
-                                    <div class="patient-card-cell" style="width: 50%;">
-                                        <div class="meta-label">DATE &amp; TIME</div>
-                                        <div class="meta-val">${record.registrationDate || todayDate} ${record.registrationTime ? `| ${record.registrationTime}` : ""}</div>
-                                    </div>
-                                </div>
-                                <div class="patient-card-row">
-                                    <div class="patient-card-cell with-divider" style="width: 50%;">
-                                        <div class="meta-label">PATIENT NAME</div>
-                                        <div class="meta-val" style="text-transform: uppercase;">${record.patientName}</div>
-                                    </div>
-                                    <div class="patient-card-cell" style="width: 50%;">
-                                        <div class="meta-label">AGE / GENDER</div>
-                                        <div class="meta-val">${patientAge} / ${patientGender}</div>
-                                    </div>
-                                </div>
-                                <div class="patient-card-row last-row">
-                                    <div class="patient-card-cell with-divider" style="width: 50%;">
-                                        <div class="meta-label">REF. BY</div>
-                                        <div class="meta-val">${cleanDoctorName(record.referredBy)}</div>
-                                    </div>
-                                    <div class="patient-card-cell" style="width: 50%;">
-                                        <div class="meta-label">SAMPLE TYPE</div>
-                                        <div class="meta-val">${sampleTypeText}</div>
-                                    </div>
-                                </div>
-                            </div>
+                            <!-- Patient Demographics Table -->
+                            <table class="patient-info-table">
+                                <tbody>
+                                    <tr>
+                                        <td style="width: 46%;"><span class="patient-info-label">Patient Name:</span> <span class="patient-info-value">${record.patientName || "N/A"}</span></td>
+                                        <td style="width: 27%;"><span class="patient-info-label">Age:</span> <span class="patient-info-value">${patientAge}</span></td>
+                                        <td style="width: 27%;"><span class="patient-info-label">Gender:</span> <span class="patient-info-value">${patientGender}</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td><span class="patient-info-label">Referred By Dr.:</span> <span class="patient-info-value">${cleanDoctorName(record.referredBy)}</span></td>
+                                        <td><span class="patient-info-label">Sample Date:</span> <span class="patient-info-value">${sampleDateText}</span></td>
+                                        <td><span class="patient-info-label">Report Date:</span> <span class="patient-info-value">${reportDateText}</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td><span class="patient-info-label">Sample Drawn By:</span> <span class="patient-info-value">${sampleDrawnByText}</span></td>
+                                        <td><span class="patient-info-label">Sample Type:</span> <span class="patient-info-value">${sampleTypeText}</span></td>
+                                        <td><span class="patient-info-label">Sample ID:</span> <span class="patient-info-value">${record.registrationNumber || "N/A"}</span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
 
                             <!-- Category Section Heading -->
                             <div class="category-heading">${titleDisplay}</div>
@@ -832,7 +837,7 @@ function buildPathologyReportHTML(record, options = {}) {
 
                             <div class="footer-note">Note: Please correlate clinically. Contact us for any discrepancy.</div>
 
-                            <!-- Pathologist Signature Directly Below Note -->
+                            <!-- Biochemist Signature Directly Below Note (Right Aligned) -->
                             <div class="signature-section">
                                 <div class="approved-label">Approved by</div>
                                 ${signatureBase64 ? `
@@ -843,7 +848,7 @@ function buildPathologyReportHTML(record, options = {}) {
                                 <div class="sig-name">${pathologistName}</div>
                                 `}
                                 <div class="sig-details">Dr. Ravi Kumar Manyam, Ph.D</div>
-                                <div class="sig-role">Biochemist &amp; Pathologist</div>
+                                <div class="sig-role">Biochemist</div>
                             </div>
                         </div>
 
@@ -951,13 +956,14 @@ async function generatePathologyPDF(record, options = {}) {
         if (timing) timing.currentStage = "duplex";
         const tDuplexStart = timing ? performance.now() : 0;
 
+        const reportDuplex = options.duplex === true;
         let finalPdfBuffer;
         if (usePdfLetterhead) {
-            // Fast single-pass merge: underlays medoraa letterhead and adds duplex backside in one pass
-            finalPdfBuffer = await attachLetterheadAndDuplex(pdfBuffer, { ...options, _timing: timing });
+            // Fast single-pass merge: underlays medoraa letterhead; back.pdf is omitted for pathology reports unless explicitly enabled
+            finalPdfBuffer = await attachLetterheadAndDuplex(pdfBuffer, { ...options, duplex: reportDuplex, _timing: timing });
         } else {
-            // Pre-printed stationery / no-header path remains identical to previous behaviour
-            finalPdfBuffer = await attachDuplexBackside(pdfBuffer, { ...options, _timing: timing });
+            // Pre-printed stationery / no-header path; back.pdf is omitted for pathology reports unless explicitly enabled
+            finalPdfBuffer = await attachDuplexBackside(pdfBuffer, { ...options, duplex: reportDuplex, _timing: timing });
         }
 
         if (timing) {
@@ -1421,7 +1427,7 @@ function renderReceiptPatientCard(record, regNo, dateStr, timeStr) {
     `;
 }
 
-function renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod, barcodeSVG, regNo) {
+function renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod) {
     return `
         <div>
             <!-- Billing Totals Summary -->
@@ -1454,14 +1460,6 @@ function renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paid
                 </tr>
             </table>
 
-            <!-- Barcode Section -->
-            <div class="barcode-section">
-                <div class="barcode-box">
-                    ${barcodeSVG}
-                    <div class="barcode-num">* ${regNo} *</div>
-                </div>
-            </div>
-
             <!-- Signatures -->
             <div class="signature-section">
                 <div class="sig-box">
@@ -1493,7 +1491,6 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
     const includeWatermark = options.watermark !== false;
     const { headerBase64, footerBase64, logoBase64 } = getLetterheadAssets();
     const regNo = record.registrationNumber || record._id;
-    const barcodeSVG = generateCode128SVG(regNo);
     const dateStr = record.registrationDate || new Date().toLocaleDateString("en-GB");
     const timeStr = record.registrationTime || new Date().toLocaleTimeString();
 
@@ -1648,7 +1645,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                     </table>
                 </div>
                 ${isLastProfilePage
-                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod, barcodeSVG, regNo)
+                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod)
                     : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
                 }
             `;
@@ -1702,7 +1699,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                     </table>
                 </div>
                 ${isLastProfilePage
-                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod, barcodeSVG, regNo)
+                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod)
                     : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
                 }
             `;
@@ -1756,7 +1753,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                     </table>
                 </div>
                 ${isLastPage
-                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod, barcodeSVG, regNo)
+                    ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod)
                     : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
                 }
             `;
@@ -1978,23 +1975,6 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                 background-color: #f1f5f9;
                 font-size: 11.5px;
             }
-            .barcode-section {
-                text-align: center;
-                margin-top: 10px;
-                margin-bottom: 16px;
-            }
-            .barcode-box {
-                display: inline-block;
-                width: 210px;
-            }
-            .barcode-num {
-                font-family: monospace;
-                font-size: 10.5px;
-                font-weight: 800;
-                letter-spacing: 2px;
-                margin-top: 3px;
-                color: #1e293b;
-            }
             .signature-section {
                 display: flex;
                 justify-content: space-between;
@@ -2150,7 +2130,8 @@ async function generateReceiptPDF(record, options = {}) {
         if (timing) timing.currentStage = "duplex";
         const tDuplexStart = timing ? performance.now() : 0;
 
-        const finalReceiptPdfBuffer = await attachDuplexBackside(receiptPdfBuffer, { ...options, _timing: timing });
+        const receiptDuplex = options.duplex === true;
+        const finalReceiptPdfBuffer = await attachDuplexBackside(receiptPdfBuffer, { ...options, duplex: receiptDuplex, _timing: timing });
 
         if (timing) {
             timing.stages.duplex = performance.now() - tDuplexStart;

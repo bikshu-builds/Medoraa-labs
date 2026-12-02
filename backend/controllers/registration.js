@@ -818,11 +818,13 @@ exports.downloadReportPDF = async (req, res) => {
     const isDownload = req.query.download === 'true';
 
     const autoPrint = req.query.autoprint === 'true' || req.query.print === 'true';
+    const duplex = req.query.duplex === 'true';
 
     // Generate PDF Buffer
     const pdfBuffer = await generatePathologyPDF(registration, {
       includeHeaderFooter,
       autoPrint,
+      duplex,
       _timing: timing,
     });
 
@@ -1038,10 +1040,12 @@ exports.downloadReceiptPDF = async (req, res) => {
     const isDownload = req.query.download === 'true';
 
     const autoPrint = req.query.autoprint === 'true' || req.query.print === 'true';
+    const duplex = req.query.duplex === 'true';
 
     const pdfBuffer = await generateReceiptPDF(registration, {
       includeHeaderFooter,
       autoPrint,
+      duplex,
       _timing: timing,
     });
 
