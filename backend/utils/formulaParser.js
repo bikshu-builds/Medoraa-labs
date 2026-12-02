@@ -568,7 +568,8 @@ function evaluateFormulaChain(formulas, inputValues = {}, executionOrder = null)
 
     try {
       const val = safeCalculate(formula.expression, context);
-      const rounded = Math.round((val + Number.EPSILON) * 10000) / 10000;
+      const absVal = Math.abs(val);
+      const rounded = Math.round((absVal + Number.EPSILON) * 10) / 10;
       context[key] = rounded;
       outputs[key] = {
         name: formula.outputName,
