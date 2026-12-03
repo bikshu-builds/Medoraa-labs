@@ -290,6 +290,120 @@ function renderTestResultItem(item) {
     `;
 }
 
+const PATIENT_INFO_TABLE_CSS = `
+            /* 3x3 Patient Demographics Table */
+            .patient-info-table {
+                width: 100%;
+                border-collapse: collapse;
+                margin: 14px 0 14px 0;
+                font-family: 'Times New Roman', Georgia, serif;
+                font-size: 11px;
+                color: #000000;
+                background: transparent;
+            }
+            .patient-info-table td {
+                border: 1px solid #000000;
+                padding: 5px 8px;
+                vertical-align: middle;
+                line-height: 1.3;
+            }
+            .patient-info-label {
+                font-weight: 700;
+                color: #000000;
+            }
+            .patient-info-value {
+                font-weight: 400;
+                color: #000000;
+            }
+`;
+
+function extractPatientMeta(record, fallbackDate) {
+    const todayFormatted = (fallbackDate || new Date().toLocaleDateString("en-GB")).replace(/\//g, "-");
+
+    let sampleTypeText = "";
+    if (record.sampleReceived) {
+        if (typeof record.sampleReceived === "string") {
+            sampleTypeText = record.sampleReceived;
+        } else if (typeof record.sampleReceived === "object") {
+            sampleTypeText = record.sampleReceived.sampleType || "";
+        }
+    }
+    if (!sampleTypeText) {
+        const allCandidateTests = [];
+        if (Array.isArray(record.tests)) allCandidateTests.push(...record.tests);
+        if (Array.isArray(record.profiles)) {
+            record.profiles.forEach(p => {
+                if (p && typeof p === "object" && Array.isArray(p.tests)) {
+                    allCandidateTests.push(...p.tests);
+                }
+            });
+        }
+        const sampleTypes = Array.from(new Set(
+            allCandidateTests
+                .map(t => (typeof t === "object" && t !== null)
+                    ? (t.container && t.container !== "-" ? t.container : (t.sampleUsedForTest && t.sampleUsedForTest !== "-" ? t.sampleUsedForTest : ""))
+                    : "")
+                .filter(Boolean)
+        ));
+        if (sampleTypes.length > 0) {
+            sampleTypeText = sampleTypes.join(", ");
+        }
+    }
+    if (!sampleTypeText) {
+        sampleTypeText = "Clot-Act, Urine";
+    }
+
+    const patientAge = record.age ? `${record.age.value}${record.age.type ? ` ${record.age.type}` : ""}` : "N/A";
+    const patientGender = record.gender || "N/A";
+    const sampleDrawnByText = record.sampleDrawnBy || record.sampleReceived?.employee?.name || record.sampleReceived?.person?.name || "Medoraa Labs";
+    const sampleDateText = (record.registrationDate || todayFormatted).replace(/\//g, "-");
+    let reportDateText = todayFormatted;
+    if (record.authorizedAt && typeof record.authorizedAt === "string") {
+        const parsedAuthDate = new Date(record.authorizedAt);
+        if (!isNaN(parsedAuthDate.getTime())) {
+            reportDateText = parsedAuthDate.toLocaleDateString("en-GB").replace(/\//g, "-");
+        } else {
+            const firstToken = record.authorizedAt.trim().split(/\s+/)[0];
+            if (firstToken) reportDateText = firstToken.replace(/\//g, "-");
+        }
+    } else if (record.registrationDate) {
+        reportDateText = sampleDateText;
+    }
+
+    return {
+        sampleTypeText,
+        patientAge,
+        patientGender,
+        sampleDrawnByText,
+        sampleDateText,
+        reportDateText,
+    };
+}
+
+function renderPatientInfoTable(record, meta, regNoOverride = null) {
+    const sampleId = record.registrationNumber || regNoOverride || "N/A";
+    return `
+                            <table class="patient-info-table">
+                                <tbody>
+                                    <tr>
+                                        <td style="width: 46%;"><span class="patient-info-label">Patient Name:</span> <span class="patient-info-value">${record.patientName || "N/A"}</span></td>
+                                        <td style="width: 27%;"><span class="patient-info-label">Age:</span> <span class="patient-info-value">${meta.patientAge}</span></td>
+                                        <td style="width: 27%;"><span class="patient-info-label">Gender:</span> <span class="patient-info-value">${meta.patientGender}</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td><span class="patient-info-label">Referred By Dr.:</span> <span class="patient-info-value">${cleanDoctorName(record.referredBy)}</span></td>
+                                        <td><span class="patient-info-label">Sample Date:</span> <span class="patient-info-value">${meta.sampleDateText}</span></td>
+                                        <td><span class="patient-info-label">Report Date:</span> <span class="patient-info-value">${meta.reportDateText}</span></td>
+                                    </tr>
+                                    <tr>
+                                        <td><span class="patient-info-label">Sample Drawn By:</span> <span class="patient-info-value">${meta.sampleDrawnByText}</span></td>
+                                        <td><span class="patient-info-label">Sample Type:</span> <span class="patient-info-value">${meta.sampleTypeText}</span></td>
+                                        <td><span class="patient-info-label">Sample ID:</span> <span class="patient-info-value">${sampleId}</span></td>
+                                    </tr>
+                                </tbody>
+                            </table>`;
+}
+
 /**
  * Generates an official Pathology PDF Report buffer for a given patient registration record.
  * Each test category (e.g., Hematology, Biochemistry, Serology, Microbiology) is printed on its own dedicated page with demographics header, test results, signature block, and note footer.
@@ -439,47 +553,14 @@ function buildPathologyReportHTML(record, options = {}) {
 
     const totalReportPages = reportPages.length;
 
-    // Format sample text
-    let sampleTypeText = "";
-    if (record.sampleReceived) {
-        if (typeof record.sampleReceived === "string") {
-            sampleTypeText = record.sampleReceived;
-        } else if (typeof record.sampleReceived === "object") {
-            sampleTypeText = record.sampleReceived.sampleType || "";
-        }
-    }
-    if (!sampleTypeText && Array.isArray(record.tests) && record.tests.length > 0) {
-        const sampleTypes = Array.from(new Set(
-            record.tests
-                .map(t => (typeof t === "object" && t !== null)
-                    ? (t.container && t.container !== "-" ? t.container : (t.sampleUsedForTest && t.sampleUsedForTest !== "-" ? t.sampleUsedForTest : ""))
-                    : "")
-                .filter(Boolean)
-        ));
-        if (sampleTypes.length > 0) {
-            sampleTypeText = sampleTypes.join(", ");
-        }
-    }
-    if (!sampleTypeText) {
-        sampleTypeText = "Clot-Act, Urine";
-    }
-
-    const patientAge = record.age ? `${record.age.value}${record.age.type ? ` ${record.age.type}` : ""}` : "N/A";
-    const patientGender = record.gender || "N/A";
-    const sampleDrawnByText = record.sampleDrawnBy || record.sampleReceived?.employee?.name || record.sampleReceived?.person?.name || "Medoraa Labs";
-    const sampleDateText = (record.registrationDate || todayDate.replace(/\//g, "-")).replace(/\//g, "-");
-    let reportDateText = todayDate.replace(/\//g, "-");
-    if (record.authorizedAt && typeof record.authorizedAt === "string") {
-        const parsedAuthDate = new Date(record.authorizedAt);
-        if (!isNaN(parsedAuthDate.getTime())) {
-            reportDateText = parsedAuthDate.toLocaleDateString("en-GB").replace(/\//g, "-");
-        } else {
-            const firstToken = record.authorizedAt.trim().split(/\s+/)[0];
-            if (firstToken) reportDateText = firstToken.replace(/\//g, "-");
-        }
-    } else if (record.registrationDate) {
-        reportDateText = sampleDateText;
-    }
+    const {
+        sampleTypeText,
+        patientAge,
+        patientGender,
+        sampleDrawnByText,
+        sampleDateText,
+        reportDateText,
+    } = extractPatientMeta(record, todayDate);
     const pathologistName = record.authorizedBy || "Dr.Ravi Kumar Manyam";
 
     if (timing) {
@@ -600,30 +681,7 @@ function buildPathologyReportHTML(record, options = {}) {
                 flex-direction: column;
                 padding: 0 32px;
             }
-            /* 3x3 Patient Demographics Table matching report header layout */
-            .patient-info-table {
-                width: 100%;
-                border-collapse: collapse;
-                margin: 14px 0 14px 0;
-                font-family: 'Times New Roman', Georgia, serif;
-                font-size: 11px;
-                color: #000000;
-                background: transparent;
-            }
-            .patient-info-table td {
-                border: 1px solid #000000;
-                padding: 5px 8px;
-                vertical-align: middle;
-                line-height: 1.3;
-            }
-            .patient-info-label {
-                font-weight: 700;
-                color: #000000;
-            }
-            .patient-info-value {
-                font-weight: 400;
-                color: #000000;
-            }
+            ${PATIENT_INFO_TABLE_CSS}
             /* Category Section Heading */
             .category-heading {
                 font-size: 13px;
@@ -791,25 +849,7 @@ function buildPathologyReportHTML(record, options = {}) {
                     <div class="report-content">
                         <div>
                             <!-- Patient Demographics Table -->
-                            <table class="patient-info-table">
-                                <tbody>
-                                    <tr>
-                                        <td style="width: 46%;"><span class="patient-info-label">Patient Name:</span> <span class="patient-info-value">${record.patientName || "N/A"}</span></td>
-                                        <td style="width: 27%;"><span class="patient-info-label">Age:</span> <span class="patient-info-value">${patientAge}</span></td>
-                                        <td style="width: 27%;"><span class="patient-info-label">Gender:</span> <span class="patient-info-value">${patientGender}</span></td>
-                                    </tr>
-                                    <tr>
-                                        <td><span class="patient-info-label">Referred By Dr.:</span> <span class="patient-info-value">${cleanDoctorName(record.referredBy)}</span></td>
-                                        <td><span class="patient-info-label">Sample Date:</span> <span class="patient-info-value">${sampleDateText}</span></td>
-                                        <td><span class="patient-info-label">Report Date:</span> <span class="patient-info-value">${reportDateText}</span></td>
-                                    </tr>
-                                    <tr>
-                                        <td><span class="patient-info-label">Sample Drawn By:</span> <span class="patient-info-value">${sampleDrawnByText}</span></td>
-                                        <td><span class="patient-info-label">Sample Type:</span> <span class="patient-info-value">${sampleTypeText}</span></td>
-                                        <td><span class="patient-info-label">Sample ID:</span> <span class="patient-info-value">${record.registrationNumber || "N/A"}</span></td>
-                                    </tr>
-                                </tbody>
-                            </table>
+                            ${renderPatientInfoTable(record, { sampleTypeText, patientAge, patientGender, sampleDrawnByText, sampleDateText, reportDateText })}
 
                             <!-- Category Section Heading -->
                             <div class="category-heading">${titleDisplay}</div>
@@ -1391,40 +1431,8 @@ function chunkItems(arr, size) {
 }
 
 function renderReceiptPatientCard(record, regNo, dateStr, timeStr) {
-    return `
-        <div class="patient-card">
-            <div class="patient-card-row">
-                <div class="patient-card-cell with-divider" style="width: 50%;">
-                    <div class="meta-label">REGISTRATION NO.</div>
-                    <div class="meta-val">${regNo}</div>
-                </div>
-                <div class="patient-card-cell" style="width: 50%;">
-                    <div class="meta-label">DATE &amp; TIME</div>
-                    <div class="meta-val">${dateStr} | ${timeStr}</div>
-                </div>
-            </div>
-            <div class="patient-card-row">
-                <div class="patient-card-cell with-divider" style="width: 50%;">
-                    <div class="meta-label">PATIENT NAME</div>
-                    <div class="meta-val" style="text-transform: uppercase;">${record.patientName || "N/A"}</div>
-                </div>
-                <div class="patient-card-cell" style="width: 50%;">
-                    <div class="meta-label">AGE / GENDER</div>
-                    <div class="meta-val">${record.age?.value ? `${record.age.value} ${record.age.type}` : "N/A"} / ${record.gender || "N/A"}</div>
-                </div>
-            </div>
-            <div class="patient-card-row last-row">
-                <div class="patient-card-cell with-divider" style="width: 50%;">
-                    <div class="meta-label">MOBILE NUMBER</div>
-                    <div class="meta-val">+91 ${record.mobileNumber || "N/A"}</div>
-                </div>
-                <div class="patient-card-cell" style="width: 50%;">
-                    <div class="meta-label">REFERRED BY / DOCTOR</div>
-                    <div class="meta-val" style="color: #0369a1;">${cleanDoctorName(record.referredBy)}</div>
-                </div>
-            </div>
-        </div>
-    `;
+    const meta = extractPatientMeta(record, dateStr);
+    return renderPatientInfoTable(record, meta, regNo);
 }
 
 function renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod) {
@@ -1878,41 +1886,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                 flex: 1;
                 padding: 0 32px;
             }
-            .patient-card {
-                border: 1.5px solid #cbd5e1;
-                border-radius: 8px;
-                background: #ffffff;
-                margin: 16px 0 18px 0;
-                overflow: hidden;
-            }
-            .patient-card-row {
-                display: flex;
-                border-bottom: 1px solid #cbd5e1;
-            }
-            .patient-card-row.last-row {
-                border-bottom: none;
-            }
-            .patient-card-cell {
-                padding: 7px 14px;
-                box-sizing: border-box;
-            }
-            .patient-card-cell.with-divider {
-                border-right: 1px solid #cbd5e1;
-            }
-            .meta-label {
-                font-size: 9px;
-                font-weight: 700;
-                color: #64748b;
-                letter-spacing: 0.5px;
-                text-transform: uppercase;
-                margin-bottom: 2px;
-            }
-            .meta-val {
-                font-size: 12.5px;
-                font-weight: 800;
-                color: #0f172a;
-                line-height: 1.25;
-            }
+            ${PATIENT_INFO_TABLE_CSS}
             .section-title {
                 font-size: 10.5px;
                 font-weight: 800;
