@@ -1017,6 +1017,8 @@ const PatientRegistrationForm: React.FC = () => {
       const data = await res.json();
       if (data.success) {
         setSavedRecord(data.data);
+        setRegistrations((prev) => prev.map((r) => (r._id === data.data._id ? data.data : r)));
+        fetchRegistrations();
         setShowContainerModal(false);
         setShowTestSelection(false);
         setShowReceipt(true);
@@ -4268,7 +4270,7 @@ const PatientRegistrationForm: React.FC = () => {
                                   onClick={async () => {
                                     setSavedRecord(reg);
                                     const existingTestIds = (reg.tests || [])
-                                      .map((t: any) => (typeof t === "object" && t._id ? t._id : null))
+                                      .map((t: any) => (typeof t === "object" && t._id ? String(t._id) : typeof t === "string" ? t : null))
                                       .filter(Boolean);
                                     setSelectedTestIds(existingTestIds);
 

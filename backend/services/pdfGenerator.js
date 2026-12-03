@@ -10,43 +10,43 @@ const { performance } = require("perf_hooks");
  * Only outputs when PDF_TIMING=true. Contains zero patient or personal data.
  */
 function logPdfTimingSummary(timing, tTotalStart) {
-  if (!timing) return;
-  const totalMs = (performance.now() - tTotalStart).toFixed(1);
-  const s = timing.stages || {};
+    if (!timing) return;
+    const totalMs = (performance.now() - tTotalStart).toFixed(1);
+    const s = timing.stages || {};
 
-  const fmt = (val) => (val !== undefined && val !== null ? `${val.toFixed(1)}ms` : "n/a");
+    const fmt = (val) => (val !== undefined && val !== null ? `${val.toFixed(1)}ms` : "n/a");
 
-  const dbStr = fmt(s.dbQuery);
-  const dataPrepStr = fmt(s.dataPrep);
-  const htmlBuildStr = fmt(s.htmlBuild);
-  const getBrowserStr = s.getBrowser !== undefined
-    ? `${s.getBrowser.toFixed(1)}ms (${timing.browserStatus || "unknown"})`
-    : "n/a";
-  const newPageStr = fmt(s.newPage);
-  const setContentStr = fmt(s.setContent);
-  const pdfStr = fmt(s.pdf);
+    const dbStr = fmt(s.dbQuery);
+    const dataPrepStr = fmt(s.dataPrep);
+    const htmlBuildStr = fmt(s.htmlBuild);
+    const getBrowserStr = s.getBrowser !== undefined
+        ? `${s.getBrowser.toFixed(1)}ms (${timing.browserStatus || "unknown"})`
+        : "n/a";
+    const newPageStr = fmt(s.newPage);
+    const setContentStr = fmt(s.setContent);
+    const pdfStr = fmt(s.pdf);
 
-  let duplexStr = "n/a";
-  if (s.duplex !== undefined) {
-    duplexStr = timing.duplexRan ? `${s.duplex.toFixed(1)}ms` : `${s.duplex.toFixed(1)}ms (skipped)`;
-  } else if (timing.duplexRan === false) {
-    duplexStr = "skipped";
-  }
+    let duplexStr = "n/a";
+    if (s.duplex !== undefined) {
+        duplexStr = timing.duplexRan ? `${s.duplex.toFixed(1)}ms` : `${s.duplex.toFixed(1)}ms (skipped)`;
+    } else if (timing.duplexRan === false) {
+        duplexStr = "skipped";
+    }
 
-  const htmlKbStr = timing.htmlSizeKb ? `${timing.htmlSizeKb}KB` : "n/a";
-  const pdfKbStr = timing.pdfSizeKb ? `${timing.pdfSizeKb}KB` : "n/a";
-  const pagesStr = timing.pageCount !== null && timing.pageCount !== undefined ? `${timing.pageCount}` : "n/a";
+    const htmlKbStr = timing.htmlSizeKb ? `${timing.htmlSizeKb}KB` : "n/a";
+    const pdfKbStr = timing.pdfSizeKb ? `${timing.pdfSizeKb}KB` : "n/a";
+    const pagesStr = timing.pageCount !== null && timing.pageCount !== undefined ? `${timing.pageCount}` : "n/a";
 
-  const typeTag = timing.type ? `[${timing.type}] ` : "";
-  if (timing.failedStage) {
-    console.log(
-      `[PDF_TIMING] ${typeTag}[id=${timing.reqId}] FAILED at stage=${timing.failedStage} | total=${totalMs}ms | db=${dbStr} | dataPrep=${dataPrepStr} | htmlBuild=${htmlBuildStr} | getBrowser=${getBrowserStr} | newPage=${newPageStr} | setContent=${setContentStr} | pdf=${pdfStr} | duplex=${duplexStr} | htmlSize=${htmlKbStr} | pdfSize=${pdfKbStr} | pages=${pagesStr}`
-    );
-  } else {
-    console.log(
-      `[PDF_TIMING] ${typeTag}[id=${timing.reqId}] total=${totalMs}ms | db=${dbStr} | dataPrep=${dataPrepStr} | htmlBuild=${htmlBuildStr} | getBrowser=${getBrowserStr} | newPage=${newPageStr} | setContent=${setContentStr} | pdf=${pdfStr} | duplex=${duplexStr} | htmlSize=${htmlKbStr} | pdfSize=${pdfKbStr} | pages=${pagesStr}`
-    );
-  }
+    const typeTag = timing.type ? `[${timing.type}] ` : "";
+    if (timing.failedStage) {
+        console.log(
+            `[PDF_TIMING] ${typeTag}[id=${timing.reqId}] FAILED at stage=${timing.failedStage} | total=${totalMs}ms | db=${dbStr} | dataPrep=${dataPrepStr} | htmlBuild=${htmlBuildStr} | getBrowser=${getBrowserStr} | newPage=${newPageStr} | setContent=${setContentStr} | pdf=${pdfStr} | duplex=${duplexStr} | htmlSize=${htmlKbStr} | pdfSize=${pdfKbStr} | pages=${pagesStr}`
+        );
+    } else {
+        console.log(
+            `[PDF_TIMING] ${typeTag}[id=${timing.reqId}] total=${totalMs}ms | db=${dbStr} | dataPrep=${dataPrepStr} | htmlBuild=${htmlBuildStr} | getBrowser=${getBrowserStr} | newPage=${newPageStr} | setContent=${setContentStr} | pdf=${pdfStr} | duplex=${duplexStr} | htmlSize=${htmlKbStr} | pdfSize=${pdfKbStr} | pages=${pagesStr}`
+        );
+    }
 }
 
 let browserInstance = null;
@@ -54,143 +54,263 @@ let browserInstance = null;
 let cachedAssets = null;
 
 function getLetterheadAssets(forceReload = false) {
-  if (cachedAssets && !forceReload) return cachedAssets;
+    if (cachedAssets && !forceReload) return cachedAssets;
 
-  let headerBase64 = "";
-  let footerBase64 = "";
-  let logoBase64 = "";
-  let signatureBase64 = "";
+    let headerBase64 = "";
+    let footerBase64 = "";
+    let logoBase64 = "";
+    let signatureBase64 = "";
 
-  const candidateDirs = [
-    path.join(__dirname, "../assets/logos"),
-    path.join(__dirname, "../../frontend/public/images/logos"),
-    path.join(__dirname, "../../frontend/public/images/logo's"),
-  ];
+    const candidateDirs = [
+        path.join(__dirname, "../assets/logos"),
+        path.join(__dirname, "../../frontend/public/images/logos"),
+        path.join(__dirname, "../../frontend/public/images/logo's"),
+    ];
 
-  for (const dir of candidateDirs) {
-    try {
-      const hPath = path.join(dir, "header.png");
-      const fPath = path.join(dir, "footer.png");
-      const lPath = path.join(dir, "logo.png");
+    for (const dir of candidateDirs) {
+        try {
+            const hPath = path.join(dir, "header.png");
+            const fPath = path.join(dir, "footer.png");
+            const lPath = path.join(dir, "logo.png");
 
-      if (!headerBase64 && fs.existsSync(hPath)) {
-        headerBase64 = `data:image/png;base64,${fs.readFileSync(hPath).toString("base64")}`;
-      }
-      if (!footerBase64 && fs.existsSync(fPath)) {
-        footerBase64 = `data:image/png;base64,${fs.readFileSync(fPath).toString("base64")}`;
-      }
-      if (!logoBase64 && fs.existsSync(lPath)) {
-        logoBase64 = `data:image/png;base64,${fs.readFileSync(lPath).toString("base64")}`;
-      }
-    } catch (e) {
-      // ignore
+            if (!headerBase64 && fs.existsSync(hPath)) {
+                headerBase64 = `data:image/png;base64,${fs.readFileSync(hPath).toString("base64")}`;
+            }
+            if (!footerBase64 && fs.existsSync(fPath)) {
+                footerBase64 = `data:image/png;base64,${fs.readFileSync(fPath).toString("base64")}`;
+            }
+            if (!logoBase64 && fs.existsSync(lPath)) {
+                logoBase64 = `data:image/png;base64,${fs.readFileSync(lPath).toString("base64")}`;
+            }
+        } catch (e) {
+            // ignore
+        }
     }
-  }
 
-  // Load Pathologist Signature image (Dr. M. Ravi Kumar)
-  const signatureCandidates = [
-    path.join(__dirname, "../public/Dr._M._Ravi_Kumar_Signature.png"),
-    path.join(__dirname, "../assets/logos/Dr._M._Ravi_Kumar_Signature.png"),
-    path.join(__dirname, "../../frontend/public/Dr._M._Ravi_Kumar_Signature.png"),
-    path.resolve(process.cwd(), "public/Dr._M._Ravi_Kumar_Signature.png"),
-    path.resolve(process.cwd(), "backend/public/Dr._M._Ravi_Kumar_Signature.png"),
-    path.resolve(process.cwd(), "frontend/public/Dr._M._Ravi_Kumar_Signature.png"),
-  ];
+    // Load Pathologist Signature image (Dr. M. Ravi Kumar)
+    const signatureCandidates = [
+        path.join(__dirname, "../public/Dr._M._Ravi_Kumar_Signature.png"),
+        path.join(__dirname, "../assets/logos/Dr._M._Ravi_Kumar_Signature.png"),
+        path.join(__dirname, "../../frontend/public/Dr._M._Ravi_Kumar_Signature.png"),
+        path.resolve(process.cwd(), "public/Dr._M._Ravi_Kumar_Signature.png"),
+        path.resolve(process.cwd(), "backend/public/Dr._M._Ravi_Kumar_Signature.png"),
+        path.resolve(process.cwd(), "frontend/public/Dr._M._Ravi_Kumar_Signature.png"),
+    ];
 
-  for (const sPath of signatureCandidates) {
-    try {
-      if (!signatureBase64 && fs.existsSync(sPath)) {
-        signatureBase64 = `data:image/png;base64,${fs.readFileSync(sPath).toString("base64")}`;
-        break;
-      }
-    } catch (e) {
-      // ignore
+    for (const sPath of signatureCandidates) {
+        try {
+            if (!signatureBase64 && fs.existsSync(sPath)) {
+                signatureBase64 = `data:image/png;base64,${fs.readFileSync(sPath).toString("base64")}`;
+                break;
+            }
+        } catch (e) {
+            // ignore
+        }
     }
-  }
 
-  cachedAssets = { headerBase64, footerBase64, logoBase64, signatureBase64 };
-  return cachedAssets;
+    cachedAssets = { headerBase64, footerBase64, logoBase64, signatureBase64 };
+    return cachedAssets;
 }
 
 async function getBrowser() {
-  if (!browserInstance || !browserInstance.isConnected()) {
-    browserInstance = null;
-    try {
-      browserInstance = await puppeteer.launch({
-        headless: true,
-        executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-gpu",
-          "--disable-web-security",
-        ],
-      });
-    } catch (err) {
-      browserInstance = await puppeteer.launch({
-        headless: true,
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-gpu",
-          "--disable-web-security",
-        ],
-      });
+    if (!browserInstance || !browserInstance.isConnected()) {
+        browserInstance = null;
+        try {
+            browserInstance = await puppeteer.launch({
+                headless: true,
+                executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                args: [
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
+                    "--disable-web-security",
+                ],
+            });
+        } catch (err) {
+            browserInstance = await puppeteer.launch({
+                headless: true,
+                args: [
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
+                    "--disable-web-security",
+                ],
+            });
+        }
     }
-  }
 
-  return browserInstance;
+    return browserInstance;
 }
 
 async function resetBrowser() {
-  try {
-    if (browserInstance) {
-      await browserInstance.close().catch(() => {});
+    try {
+        if (browserInstance) {
+            await browserInstance.close().catch(() => { });
+        }
+    } finally {
+        browserInstance = null;
     }
-  } finally {
-    browserInstance = null;
-  }
 }
 
 /**
- * Calculates visual row count of an item for paginating pathology reports
+ * Estimates the rendered pixel height of a single result row (accounting for multi-line & wrapped text).
  */
-function getItemRowWeight(item) {
-    const itemObj = item.toObject ? item.toObject() : item;
-    const inputVals = itemObj.inputValues || {};
-    let params = (itemObj.configSnapshot && Array.isArray(itemObj.configSnapshot.parameters) && itemObj.configSnapshot.parameters.length > 0)
-        ? itemObj.configSnapshot.parameters
-        : (itemObj._inputConfig && Array.isArray(itemObj._inputConfig.parameters) ? itemObj._inputConfig.parameters : null);
+function estimateResultRowPx(labelText, refRangeText, refRangesArr) {
+    const labelStr = String(labelText || "");
+    const labelLines = Math.max(1, Math.ceil(labelStr.length / 36));
 
-    const hasEnteredVals = inputVals && Object.keys(inputVals).some(k => inputVals[k] !== undefined && inputVals[k] !== null && String(inputVals[k]).trim() !== "");
-    const hasCalcOutputs = Array.isArray(itemObj.calculatedOutputs) && itemObj.calculatedOutputs.some(co => co && co.value !== undefined && co.value !== null && !co.error);
-
-    if (params && (params.length > 1 || hasCalcOutputs) && hasEnteredVals) {
-        let count = 1; // test name header
-        let lastSub = null;
-        params.forEach(p => {
-            const v = inputVals[p.key];
-            if (v !== undefined && v !== null && String(v).trim() !== "") {
-                const sub = (p.subCategory || "").trim();
-                if (sub && sub !== lastSub) {
-                    count++;
-                    lastSub = sub;
-                }
-                count++;
-            }
-        });
-        if (Array.isArray(itemObj.calculatedOutputs)) {
-            itemObj.calculatedOutputs.forEach(co => {
-                if (co && co.value !== undefined && co.value !== null && !co.error) {
-                    count++;
-                }
-            });
-        }
-        return Math.max(count, 1);
+    let refLines = 1;
+    if (Array.isArray(refRangesArr) && refRangesArr.length > 0) {
+        refLines = refRangesArr.reduce((sum, line) => sum + Math.max(1, Math.ceil(String(line || "").trim().length / 34)), 0);
+    } else if (refRangeText && String(refRangeText).trim() !== "-") {
+        refLines = String(refRangeText)
+            .split(/\r\n|\r|\n/)
+            .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.trim().length / 34)), 0);
     }
-    return 1;
+
+    const lines = Math.max(labelLines, refLines);
+    return 10 + lines * 14.5;
+}
+
+/**
+ * Merges entered input parameters and valid calculated outputs for a multi-parameter test
+ * and sorts them by their configured Report Serial Number (`displayOrder`), preserving original order for ties/unnumbered rows.
+ */
+function buildOrderedReportRows(itemObj) {
+    if (Array.isArray(itemObj._preOrderedRows)) {
+        return itemObj._preOrderedRows;
+    }
+
+    const inputVals = itemObj.inputValues || {};
+    const params = (itemObj.configSnapshot && Array.isArray(itemObj.configSnapshot.parameters) && itemObj.configSnapshot.parameters.length > 0)
+        ? itemObj.configSnapshot.parameters
+        : (itemObj._inputConfig && Array.isArray(itemObj._inputConfig.parameters) ? itemObj._inputConfig.parameters : []);
+
+    const rows = [];
+
+    params.forEach((p, idx) => {
+        const val = inputVals[p.key];
+        if (val === undefined || val === null || String(val).trim() === "") return;
+        const parsedOrder = Number(p.displayOrder);
+        rows.push({
+            kind: "param",
+            key: p.key,
+            name: p.name,
+            value: val,
+            subCategory: (p.subCategory || "").trim(),
+            referenceRange: p.referenceRange,
+            referenceRanges: p.referenceRanges,
+            displayOrder: Number.isFinite(parsedOrder) && parsedOrder > 0 ? parsedOrder : null,
+            fallbackIndex: idx,
+        });
+    });
+
+    if (Array.isArray(itemObj.calculatedOutputs)) {
+        itemObj.calculatedOutputs.forEach((co, idx) => {
+            if (!co || co.value === undefined || co.value === null || co.error) return;
+            const parsedOrder = Number(co.displayOrder);
+            rows.push({
+                kind: "calc",
+                key: co.key,
+                name: co.name,
+                value: co.value,
+                subCategory: "",
+                referenceRange: co.referenceRange,
+                referenceRanges: co.referenceRanges,
+                displayOrder: Number.isFinite(parsedOrder) && parsedOrder > 0 ? parsedOrder : null,
+                fallbackIndex: 10000 + idx,
+            });
+        });
+    }
+
+    rows.sort((a, b) => {
+        if (a.displayOrder !== null && b.displayOrder !== null) {
+            if (a.displayOrder !== b.displayOrder) return a.displayOrder - b.displayOrder;
+        } else if (a.displayOrder !== null) {
+            return -1;
+        } else if (b.displayOrder !== null) {
+            return 1;
+        }
+        return a.fallbackIndex - b.fallbackIndex;
+    });
+
+    return rows;
+}
+
+/**
+ * Estimates rendered pixel height of an item (including its subheading, table header, sub-categories, and rows).
+ */
+function getItemHeightPx(item, isConsecutiveSingle = false) {
+    const itemObj = item.toObject ? item.toObject() : item;
+
+    if (isMultiParameterTest(itemObj)) {
+        const orderedRows = buildOrderedReportRows(itemObj);
+        let px = 38 + 28; // .test-subheading + <thead>
+        let lastSub = null;
+        orderedRows.forEach(row => {
+            const sub = (row.subCategory || "").trim();
+            if (sub && sub !== lastSub) {
+                px += 26; // .subcategory-heading
+                lastSub = sub;
+            } else if (!sub && lastSub !== null) {
+                lastSub = null;
+            }
+            px += estimateResultRowPx(row.name, row.referenceRange, row.referenceRanges);
+        });
+        return px;
+    }
+
+    const rowPx = estimateResultRowPx(itemObj.testName, itemObj.referenceRange, itemObj.referenceRanges);
+    return (isConsecutiveSingle ? 0 : 28) + rowPx;
+}
+
+/**
+ * Splits an oversized multi-parameter test across page chunks when its height exceeds maxPagePx.
+ */
+function splitOversizedMultiParamItem(item, maxPagePx) {
+    if (!isMultiParameterTest(item) || getItemHeightPx(item) <= maxPagePx) {
+        return [item];
+    }
+
+    const itemObj = item.toObject ? item.toObject() : { ...item };
+    const orderedRows = buildOrderedReportRows(itemObj);
+
+    const chunks = [];
+    const headerOverhead = 38 + 28; // .test-subheading + <thead>
+    let currentRows = [];
+    let currentPx = headerOverhead;
+    let lastSub = null;
+
+    orderedRows.forEach((row) => {
+        const sub = (row.subCategory || "").trim();
+        const subPx = (sub && sub !== lastSub) ? 26 : 0;
+        const rowPx = estimateResultRowPx(row.name, row.referenceRange, row.referenceRanges);
+
+        if (currentRows.length > 0 && currentPx + subPx + rowPx > maxPagePx) {
+            chunks.push({
+                ...itemObj,
+                _preOrderedRows: currentRows,
+            });
+            currentRows = [row];
+            lastSub = sub || null;
+            currentPx = headerOverhead + (sub ? 26 : 0) + rowPx;
+        } else {
+            currentRows.push(row);
+            lastSub = sub || null;
+            currentPx += subPx + rowPx;
+        }
+    });
+
+    if (currentRows.length > 0) {
+        chunks.push({
+            ...itemObj,
+            _preOrderedRows: currentRows,
+        });
+    }
+
+    return chunks.length > 0 ? chunks : [item];
 }
 
 /**
@@ -201,34 +321,41 @@ function getItemRowWeight(item) {
  * 3. Sub-Category Heading (bold, underlined) as Second Side Heading
  * 4. Parameter rows under that sub-category
  */
-function renderTestResultItem(item) {
+function isMultiParameterTest(item) {
     const itemObj = item.toObject ? item.toObject() : item;
+    if (Array.isArray(itemObj._preOrderedRows)) {
+        return itemObj._preOrderedRows.length > 0;
+    }
     const inputValues = itemObj.inputValues || {};
-    
-    let parameters = (itemObj.configSnapshot && Array.isArray(itemObj.configSnapshot.parameters) && itemObj.configSnapshot.parameters.length > 0)
+    const parameters = (itemObj.configSnapshot && Array.isArray(itemObj.configSnapshot.parameters) && itemObj.configSnapshot.parameters.length > 0)
         ? itemObj.configSnapshot.parameters
         : (itemObj._inputConfig && Array.isArray(itemObj._inputConfig.parameters) ? itemObj._inputConfig.parameters : null);
 
     const hasEnteredInputValues = inputValues && Object.keys(inputValues).some(k => inputValues[k] !== undefined && inputValues[k] !== null && String(inputValues[k]).trim() !== "");
     const hasCalcOutputs = Array.isArray(itemObj.calculatedOutputs) && itemObj.calculatedOutputs.some(co => co && co.value !== undefined && co.value !== null && !co.error);
+    return Boolean(parameters && (parameters.length > 1 || hasCalcOutputs) && (hasEnteredInputValues || hasCalcOutputs));
+}
 
-    if (parameters && (parameters.length > 1 || hasCalcOutputs) && hasEnteredInputValues) {
+function renderTestResultItem(item, options = {}) {
+    const itemObj = item.toObject ? item.toObject() : item;
+
+    if (isMultiParameterTest(itemObj)) {
+        const orderedRows = buildOrderedReportRows(itemObj);
         const rows = [];
 
-        // 1. First Side Heading: Test Name
-        rows.push(`
-            <tr class="test-header-row">
-                <td colspan="3" class="test-main-heading">${itemObj.testName}</td>
-            </tr>
-        `);
+        if (!options.skipMainHeading) {
+            // 1. First Side Heading: Test Name
+            rows.push(`
+                <tr class="test-header-row">
+                    <td colspan="3" class="test-main-heading">${itemObj.testName}</td>
+                </tr>
+            `);
+        }
 
         let currentSubCategory = null;
 
-        parameters.forEach(param => {
-            const val = inputValues[param.key];
-            if (val === undefined || val === null || String(val).trim() === "") return;
-
-            const paramSubCat = (param.subCategory || "").trim();
+        orderedRows.forEach(row => {
+            const paramSubCat = (row.subCategory || "").trim();
 
             // 2. Second Side Heading: Sub-Category Heading (e.g. Microscopic Examination)
             if (paramSubCat && paramSubCat !== currentSubCategory) {
@@ -242,36 +369,18 @@ function renderTestResultItem(item) {
                 currentSubCategory = null;
             }
 
-            const refRangeStr = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
-                ? param.referenceRanges.join("<br/>")
-                : (param.referenceRange ? String(param.referenceRange).replace(/\n/g, "<br/>") : "-");
+            const refRangeStr = Array.isArray(row.referenceRanges) && row.referenceRanges.length > 0
+                ? row.referenceRanges.join("<br/>")
+                : (row.referenceRange ? String(row.referenceRange).replace(/\r\n|\r|\n/g, "<br/>") : "-");
 
             rows.push(`
                 <tr class="param-row">
-                    <td class="param-indent" style="font-weight: 500;">${param.name}</td>
-                    <td class="result-val">${val}</td>
+                    <td class="param-indent" style="font-weight: 500;">${row.name}</td>
+                    <td class="result-val">${row.value}</td>
                     <td class="ref-range">${refRangeStr || "-"}</td>
                 </tr>
             `);
         });
-
-        // Add any calculated formula outputs if available
-        if (Array.isArray(itemObj.calculatedOutputs) && itemObj.calculatedOutputs.length > 0) {
-            itemObj.calculatedOutputs.forEach(calc => {
-                if (calc.value !== undefined && calc.value !== null && !calc.error) {
-                    const calcRefRangeStr = Array.isArray(calc.referenceRanges) && calc.referenceRanges.length > 0
-                        ? calc.referenceRanges.join("<br/>")
-                        : (calc.referenceRange ? String(calc.referenceRange).replace(/\r\n|\r|\n/g, "<br/>") : "-");
-                    rows.push(`
-                        <tr class="param-row">
-                            <td class="param-indent" style="font-weight: 500;">${calc.name}</td>
-                            <td class="result-val">${calc.value}</td>
-                            <td class="ref-range">${calcRefRangeStr || "-"}</td>
-                        </tr>
-                    `);
-                }
-            });
-        }
 
         return rows.join("");
     }
@@ -294,7 +403,11 @@ const PATIENT_INFO_TABLE_CSS = `
             /* 3x3 Patient Demographics Table */
             .patient-info-table {
                 width: 100%;
-                border-collapse: collapse;
+                border-collapse: separate;
+                border-spacing: 0;
+                border: 1.5px solid #cbd5e1;
+                border-radius: 8px;
+                overflow: hidden;
                 margin: 14px 0 14px 0;
                 font-family: 'Times New Roman', Georgia, serif;
                 font-size: 11px;
@@ -302,10 +415,17 @@ const PATIENT_INFO_TABLE_CSS = `
                 background: transparent;
             }
             .patient-info-table td {
-                border: 1px solid #000000;
+                border-right: 1px solid #cbd5e1;
+                border-bottom: 1px solid #cbd5e1;
                 padding: 5px 8px;
                 vertical-align: middle;
                 line-height: 1.3;
+            }
+            .patient-info-table td:last-child {
+                border-right: none;
+            }
+            .patient-info-table tr:last-child td {
+                border-bottom: none;
             }
             .patient-info-label {
                 font-weight: 700;
@@ -359,12 +479,25 @@ function extractPatientMeta(record, fallbackDate) {
     const sampleDateText = (record.registrationDate || todayFormatted).replace(/\//g, "-");
     let reportDateText = todayFormatted;
     if (record.authorizedAt && typeof record.authorizedAt === "string") {
-        const parsedAuthDate = new Date(record.authorizedAt);
-        if (!isNaN(parsedAuthDate.getTime())) {
-            reportDateText = parsedAuthDate.toLocaleDateString("en-GB").replace(/\//g, "-");
+        const firstToken = record.authorizedAt.trim().split(/\s+/)[0];
+        const dmyMatch = firstToken && firstToken.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (dmyMatch) {
+            const p1 = Number(dmyMatch[1]);
+            const p2 = Number(dmyMatch[2]);
+            const yr = dmyMatch[3];
+            // Prefer DD-MM-YYYY (matching registrationDate / en-IN locale), flipping only if p2 > 12
+            if (p2 > 12 && p1 <= 12) {
+                reportDateText = `${String(p2).padStart(2, "0")}-${String(p1).padStart(2, "0")}-${yr}`;
+            } else {
+                reportDateText = `${String(p1).padStart(2, "0")}-${String(p2).padStart(2, "0")}-${yr}`;
+            }
         } else {
-            const firstToken = record.authorizedAt.trim().split(/\s+/)[0];
-            if (firstToken) reportDateText = firstToken.replace(/\//g, "-");
+            const parsedAuthDate = new Date(record.authorizedAt);
+            if (!isNaN(parsedAuthDate.getTime())) {
+                reportDateText = parsedAuthDate.toLocaleDateString("en-GB").replace(/\//g, "-");
+            } else if (firstToken) {
+                reportDateText = firstToken.replace(/\//g, "-");
+            }
         }
     } else if (record.registrationDate) {
         reportDateText = sampleDateText;
@@ -386,19 +519,19 @@ function renderPatientInfoTable(record, meta, regNoOverride = null) {
                             <table class="patient-info-table">
                                 <tbody>
                                     <tr>
-                                        <td style="width: 46%;"><span class="patient-info-label">Patient Name:</span> <span class="patient-info-value">${record.patientName || "N/A"}</span></td>
-                                        <td style="width: 27%;"><span class="patient-info-label">Age:</span> <span class="patient-info-value">${meta.patientAge}</span></td>
-                                        <td style="width: 27%;"><span class="patient-info-label">Gender:</span> <span class="patient-info-value">${meta.patientGender}</span></td>
+                                        <td style="width: 42%;"><span class="patient-info-label">Patient Name:</span> <span class="patient-info-value">${record.patientName || "N/A"}</span></td>
+                                        <td style="width: 28%;"><span class="patient-info-label">Age:</span> <span class="patient-info-value">${meta.patientAge}</span></td>
+                                        <td style="width: 30%;"><span class="patient-info-label">Gender:</span> <span class="patient-info-value">${meta.patientGender}</span></td>
                                     </tr>
                                     <tr>
                                         <td><span class="patient-info-label">Referred By Dr.:</span> <span class="patient-info-value">${cleanDoctorName(record.referredBy)}</span></td>
-                                        <td><span class="patient-info-label">Sample Date:</span> <span class="patient-info-value">${meta.sampleDateText}</span></td>
-                                        <td><span class="patient-info-label">Report Date:</span> <span class="patient-info-value">${meta.reportDateText}</span></td>
+                                        <td><span class="patient-info-label">Sample Date:</span> <span class="patient-info-value" style="white-space: nowrap;">${meta.sampleDateText}</span></td>
+                                        <td><span class="patient-info-label">Report Date:</span> <span class="patient-info-value" style="white-space: nowrap;">${meta.reportDateText}</span></td>
                                     </tr>
                                     <tr>
                                         <td><span class="patient-info-label">Sample Drawn By:</span> <span class="patient-info-value">${meta.sampleDrawnByText}</span></td>
                                         <td><span class="patient-info-label">Sample Type:</span> <span class="patient-info-value">${meta.sampleTypeText}</span></td>
-                                        <td><span class="patient-info-label">Sample ID:</span> <span class="patient-info-value">${sampleId}</span></td>
+                                        <td><span class="patient-info-label">Sample ID:</span> <span class="patient-info-value" style="white-space: nowrap;">${sampleId}</span></td>
                                     </tr>
                                 </tbody>
                             </table>`;
@@ -448,7 +581,7 @@ function buildPathologyReportHTML(record, options = {}) {
     // Map each result to its specific Classification/Category (checking category FIRST)
     const testResults = rawResults.map(tr => {
         const itemObj = tr.toObject ? tr.toObject() : tr;
-        
+
         const popTest = (typeof itemObj.testId === "object" && itemObj.testId !== null) ? itemObj.testId : null;
         const matchedTest = popTest || (record.tests || []).find(t => {
             if (!t) return false;
@@ -500,12 +633,13 @@ function buildPathologyReportHTML(record, options = {}) {
 
     const categoryKeys = Object.keys(categoryGroups);
 
-    // Build paginated report pages based on row weights (handles multi-parameter tests gracefully)
-    const MAX_PAGE_ROWS = 18;
+    // Build paginated report pages using pixel height budget (prevents content/signature from overlapping 32mm footer)
+    const MAX_PAGE_CONTENT_PX = record.notes ? 460 : 490;
     const reportPages = [];
 
     categoryKeys.forEach((categoryName) => {
-        const catItems = categoryGroups[categoryName] || [];
+        const rawCatItems = categoryGroups[categoryName] || [];
+        const catItems = rawCatItems.flatMap((it) => splitOversizedMultiParamItem(it, MAX_PAGE_CONTENT_PX));
         if (catItems.length === 0) {
             reportPages.push({
                 categoryName,
@@ -519,18 +653,23 @@ function buildPathologyReportHTML(record, options = {}) {
         }
 
         let currentPageItems = [];
-        let currentWeight = 0;
+        let currentPx = 0;
+        let lastWasSingle = false;
         const catPages = [];
 
         catItems.forEach((item) => {
-            const weight = getItemRowWeight(item);
-            if (currentPageItems.length > 0 && (currentWeight + weight > MAX_PAGE_ROWS)) {
+            const isMulti = isMultiParameterTest(item);
+            const itemPx = getItemHeightPx(item, !isMulti && lastWasSingle) + (currentPageItems.length > 0 && isMulti ? 10 : 0);
+            if (currentPageItems.length > 0 && (currentPx + itemPx > MAX_PAGE_CONTENT_PX)) {
                 catPages.push(currentPageItems);
+                const freshPx = getItemHeightPx(item, false);
                 currentPageItems = [item];
-                currentWeight = weight;
+                currentPx = freshPx;
+                lastWasSingle = !isMulti;
             } else {
                 currentPageItems.push(item);
-                currentWeight += weight;
+                currentPx += itemPx;
+                lastWasSingle = !isMulti;
             }
         });
 
@@ -650,7 +789,7 @@ function buildPathologyReportHTML(record, options = {}) {
                 flex-shrink: 0;
             }
             .letterhead-clearance-bottom {
-                height: 22mm;
+                height: 33mm;
                 flex-shrink: 0;
                 margin-top: auto;
             }
@@ -675,24 +814,44 @@ function buildPathologyReportHTML(record, options = {}) {
             }
             .report-content {
                 flex: 1;
+                min-height: 0;
+                overflow: hidden;
                 position: relative;
                 z-index: 1;
                 display: flex;
                 flex-direction: column;
-                padding: 0 32px;
+                justify-content: space-between;
+                padding: 0 17mm;
             }
             ${PATIENT_INFO_TABLE_CSS}
-            /* Category Section Heading */
+            /* Category Section Heading (Centered & Underlined Only) */
             .category-heading {
                 font-size: 13px;
                 font-weight: 800;
                 color: #0f172a;
-                margin: 10px 0 8px 0;
-                padding-bottom: 4px;
-                border-bottom: 1.5px solid #0f172a;
+                margin: 10px 0 4px 0;
+                text-align: center;
+                text-decoration: underline;
+                text-underline-offset: 3px;
                 letter-spacing: 0.3px;
             }
-            /* Results Table: Orange Health Labs minimal style */
+            /* Test Name Second Heading (Left Aligned under Main Heading + Black Line Below) */
+            .test-subheading {
+                font-size: 11.5px;
+                font-weight: 800;
+                color: #0f172a;
+                text-align: left;
+                text-transform: uppercase;
+                letter-spacing: 0.4px;
+                margin: 2px 0 6px 0;
+                padding-bottom: 5px;
+                border-bottom: 1.5px solid #0f172a;
+            }
+            .category-black-divider {
+                border-bottom: 1.5px solid #0f172a;
+                margin: 4px 0 6px 0;
+            }
+            /* Results Table */
             .results-table {
                 width: 100%;
                 border-collapse: collapse;
@@ -700,13 +859,15 @@ function buildPathologyReportHTML(record, options = {}) {
                 margin-bottom: 4px;
             }
             .results-table th {
+                background: #f8fafc;
                 border-bottom: 1.5px solid #cbd5e1;
                 padding: 6px 8px;
                 text-align: left;
-                font-weight: 700;
-                font-size: 10px;
+                font-weight: 800;
+                font-size: 10.5px;
                 text-transform: uppercase;
-                color: #64748b;
+                letter-spacing: 0.3px;
+                color: #0f172a;
             }
             .results-table td {
                 padding: 4.5px 8px;
@@ -717,6 +878,7 @@ function buildPathologyReportHTML(record, options = {}) {
             .results-table td.result-val {
                 font-weight: 800;
                 color: #0f172a;
+                text-align: center;
             }
             .results-table td.ref-range {
                 color: #475569;
@@ -758,8 +920,8 @@ function buildPathologyReportHTML(record, options = {}) {
             }
             /* Signature Block — Right Aligned */
             .signature-section {
-                margin-top: 24px;
-                margin-bottom: 10px;
+                margin-top: 14px;
+                margin-bottom: 6px;
                 display: flex;
                 flex-direction: column;
                 align-items: flex-end;
@@ -816,19 +978,19 @@ function buildPathologyReportHTML(record, options = {}) {
     </head>
     <body>
         ${reportPages.map((pageData, pageIndex) => {
-            const { categoryName, items, isLastInCat } = pageData;
-            const isLastPage = pageIndex === totalReportPages - 1;
+        const { categoryName, items, isLastInCat } = pageData;
+        const isLastPage = pageIndex === totalReportPages - 1;
 
-            let titleDisplay = categoryName.trim().replace(/#+$/, "").trim();
-            if (titleDisplay === titleDisplay.toUpperCase()) {
-                titleDisplay = titleDisplay.split(" ").map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
-            }
+        let titleDisplay = categoryName.trim().replace(/#+$/, "").trim();
+        if (titleDisplay === titleDisplay.toUpperCase()) {
+            titleDisplay = titleDisplay.split(" ").map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+        }
 
-            const methodText = items[0]?.method && items[0].method !== "-"
-                ? items[0].method
-                : "Enzyme Kinetic Assay; Fully Automated Laboratory Analyzer";
+        const methodText = items[0]?.method && items[0].method !== "-"
+            ? items[0].method
+            : "Enzyme Kinetic Assay; Fully Automated Laboratory Analyzer";
 
-            return `
+        return `
                 <div class="report-page ${isLastPage ? 'last-page' : ''}">
                     ${effectiveWatermark && logoBase64 ? `
                     <div class="watermark-layer">
@@ -854,20 +1016,53 @@ function buildPathologyReportHTML(record, options = {}) {
                             <!-- Category Section Heading -->
                             <div class="category-heading">${titleDisplay}</div>
 
-                            <!-- Results Table -->
-                            <table class="results-table">
-                                <thead>
-                                    <tr>
-                                        <th style="width: 44%;">Test Name</th>
-                                        <th style="width: 26%;">Observed Value</th>
-                                        <th style="width: 30%;">Reference Range</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    ${items.map(item => renderTestResultItem(item)).join("")}
-                                </tbody>
-                            </table>
-                            <div class="test-method-line">${sampleTypeText} | Test Method :- ${methodText}</div>
+                            ${(() => {
+                                const sections = [];
+                                let pendingSingleRows = [];
+                                const tableHead = `
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 44%;">Test Name</th>
+                                            <th style="width: 26%; text-align: center;">Observed Value</th>
+                                            <th style="width: 30%;">Reference Range</th>
+                                        </tr>
+                                    </thead>`;
+
+                                const flushSingles = (withDivider) => {
+                                    if (pendingSingleRows.length === 0) return;
+                                    sections.push(`
+                                        ${withDivider ? '<div class="category-black-divider"></div>' : ''}
+                                        <table class="results-table">
+                                            ${tableHead}
+                                            <tbody>
+                                                ${pendingSingleRows.map(si => renderTestResultItem(si)).join("")}
+                                            </tbody>
+                                        </table>
+                                    `);
+                                    pendingSingleRows = [];
+                                };
+
+                                items.forEach((item) => {
+                                    if (isMultiParameterTest(item)) {
+                                        flushSingles(sections.length === 0);
+                                        const itemObj = item.toObject ? item.toObject() : item;
+                                        sections.push(`
+                                            <div class="test-subheading"${sections.length > 0 ? ' style="margin-top: 10px;"' : ''}>${itemObj.testName}</div>
+                                            <table class="results-table">
+                                                ${tableHead}
+                                                <tbody>
+                                                    ${renderTestResultItem(item, { skipMainHeading: true })}
+                                                </tbody>
+                                            </table>
+                                        `);
+                                    } else {
+                                        pendingSingleRows.push(item);
+                                    }
+                                });
+                                flushSingles(sections.length === 0);
+                                return sections.join("");
+                            })()}
+                            <div class="test-method-line">Test Method :- ${methodText}</div>
 
                             ${isLastPage && record.notes ? `
                                 <div style="font-size: 10px; color: #334155; margin-bottom: 8px;">
@@ -907,7 +1102,7 @@ function buildPathologyReportHTML(record, options = {}) {
 
 
             `;
-        }).join("")}
+    }).join("")}
     </body>
     </html>
     `;
@@ -1028,7 +1223,7 @@ async function generatePathologyPDF(record, options = {}) {
         await resetBrowser();
         throw err;
     } finally {
-        if (page) await page.close().catch(() => {});
+        if (page) await page.close().catch(() => { });
     }
 }
 
@@ -1037,17 +1232,17 @@ async function generatePathologyPDF(record, options = {}) {
  */
 function generateCode128SVG(text) {
     const CODE128B_PATTERNS = [
-        "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
-        "221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
-        "221231","213212","223112","312131","311222","321122","321221","312212","322112","322211",
-        "212123","212321","232121","111323","131123","131321","112313","132113","132311","211313",
-        "231113","231311","112133","112331","132131","113123","113321","133121","313121","211331",
-        "231131","213113","213311","213131","311123","311321","331121","312113","312311","332111",
-        "314111","221411","431111","111224","111422","121124","121421","141122","141221","112214",
-        "112412","122114","122411","142112","142211","241211","221114","413111","241112","134111",
-        "111242","121142","121241","114212","124112","124211","411212","421112","421211","212141",
-        "214121","412121","111143","111341","131141","114113","114311","411113","411311","113141",
-        "114131","311141","411131","211412","211214","211232","2331112"
+        "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212", "221213",
+        "221312", "231212", "112232", "122132", "122231", "113222", "123122", "123221", "223211", "221132",
+        "221231", "213212", "223112", "312131", "311222", "321122", "321221", "312212", "322112", "322211",
+        "212123", "212321", "232121", "111323", "131123", "131321", "112313", "132113", "132311", "211313",
+        "231113", "231311", "112133", "112331", "132131", "113123", "113321", "133121", "313121", "211331",
+        "231131", "213113", "213311", "213131", "311123", "311321", "331121", "312113", "312311", "332111",
+        "314111", "221411", "431111", "111224", "111422", "121124", "121421", "141122", "141221", "112214",
+        "112412", "122114", "122411", "142112", "142211", "241211", "221114", "413111", "241112", "134111",
+        "111242", "121142", "121241", "114212", "124112", "124211", "411212", "421112", "421211", "212141",
+        "214121", "412121", "111143", "111341", "131141", "114113", "114311", "411113", "411311", "113141",
+        "114131", "311141", "411131", "211412", "211214", "211232", "2331112"
     ];
     const START_B = 104;
     const STOP = 106;
@@ -1093,7 +1288,7 @@ function generateCode128SVG(text) {
 async function generateTransferLabelPDF(record, hospitalDoc = null) {
     const transfer = record.sampleTransfer || {};
     const refLabName = (transfer.referenceLab || "REFERENCE LABORATORY").toUpperCase();
-    
+
     // Address & Contact info resolution
     let labAddress = "Diagnostic Outsource Center";
     let labPhone = transfer.contactNumber || "N/A";
@@ -1108,7 +1303,7 @@ async function generateTransferLabelPDF(record, hospitalDoc = null) {
                     { "labs.labName": new RegExp(`^${transfer.referenceLab.trim()}$`, "i") }
                 ]
             });
-        } catch (err) {}
+        } catch (err) { }
     }
 
     if (hospitalDoc) {
@@ -1318,7 +1513,7 @@ async function generateTransferLabelPDF(record, hospitalDoc = null) {
         await resetBrowser();
         throw err;
     } finally {
-        if (page) await page.close().catch(() => {});
+        if (page) await page.close().catch(() => { });
     }
 }
 
@@ -1584,10 +1779,10 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                         </thead>
                         <tbody>
                             ${chunk.map((t, idx) => {
-                                const pricing = resolveEntityPricing(t, record);
-                                const tName = typeof t === "string" ? t : (t.testName || t.name);
-                                const tCat = (typeof t === "object" && t.category) ? t.category : "General";
-                                return `
+                const pricing = resolveEntityPricing(t, record);
+                const tName = typeof t === "string" ? t : (t.testName || t.name);
+                const tCat = (typeof t === "object" && t.category) ? t.category : "General";
+                return `
                                     <tr>
                                         <td style="text-align: center; font-weight: 700;">${(chunkIdx * 6) + idx + 1}</td>
                                         <td style="font-weight: 700;">
@@ -1598,7 +1793,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                                         <td style="text-align: right; font-weight: 800; font-family: monospace;">₹${pricing.price.toFixed(2)}</td>
                                     </tr>
                                 `;
-                            }).join("")}
+            }).join("")}
                         </tbody>
                     </table>
                 </div>
@@ -1627,13 +1822,13 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                         </thead>
                         <tbody>
                             ${pChunk.map((p, idx) => {
-                                const pricing = resolveEntityPricing(p, record);
-                                const pName = typeof p === "string" ? p : (p.profileName || p.name || "Health Profile");
-                                const pCode = (typeof p === "object" && p.code) ? p.code : "";
-                                const includedTestNames = (typeof p === "object" && Array.isArray(p.tests))
-                                    ? p.tests.map((t) => (typeof t === "object" ? (t.testName || t.name) : String(t))).filter(Boolean)
-                                    : [];
-                                return `
+                const pricing = resolveEntityPricing(p, record);
+                const pName = typeof p === "string" ? p : (p.profileName || p.name || "Health Profile");
+                const pCode = (typeof p === "object" && p.code) ? p.code : "";
+                const includedTestNames = (typeof p === "object" && Array.isArray(p.tests))
+                    ? p.tests.map((t) => (typeof t === "object" ? (t.testName || t.name) : String(t))).filter(Boolean)
+                    : [];
+                return `
                                     <tr>
                                         <td style="text-align: center; font-weight: 700;">${(pChunkIdx * 3) + idx + 1}</td>
                                         <td>
@@ -1648,7 +1843,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                                         </td>
                                     </tr>
                                 `;
-                            }).join("")}
+            }).join("")}
                         </tbody>
                     </table>
                 </div>
@@ -1681,13 +1876,13 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                         </thead>
                         <tbody>
                             ${pChunk.map((p, idx) => {
-                                const pricing = resolveEntityPricing(p, record);
-                                const pName = typeof p === "string" ? p : (p.profileName || p.name || "Health Profile");
-                                const pCode = (typeof p === "object" && p.code) ? p.code : "";
-                                const includedTestNames = (typeof p === "object" && Array.isArray(p.tests))
-                                    ? p.tests.map((t) => (typeof t === "object" ? (t.testName || t.name) : String(t))).filter(Boolean)
-                                    : [];
-                                return `
+                const pricing = resolveEntityPricing(p, record);
+                const pName = typeof p === "string" ? p : (p.profileName || p.name || "Health Profile");
+                const pCode = (typeof p === "object" && p.code) ? p.code : "";
+                const includedTestNames = (typeof p === "object" && Array.isArray(p.tests))
+                    ? p.tests.map((t) => (typeof t === "object" ? (t.testName || t.name) : String(t))).filter(Boolean)
+                    : [];
+                return `
                                     <tr>
                                         <td style="text-align: center; font-weight: 700;">${(pChunkIdx * 3) + idx + 1}</td>
                                         <td>
@@ -1702,7 +1897,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                                         </td>
                                     </tr>
                                 `;
-                            }).join("")}
+            }).join("")}
                         </tbody>
                     </table>
                 </div>
@@ -1736,10 +1931,10 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                         </thead>
                         <tbody>
                             ${chunk.length > 0 ? chunk.map((t, idx) => {
-                                const pricing = resolveEntityPricing(t, record);
-                                const tName = typeof t === "string" ? t : (t.testName || t.name);
-                                const tCat = (typeof t === "object" && t.category) ? t.category : "General";
-                                return `
+                const pricing = resolveEntityPricing(t, record);
+                const tName = typeof t === "string" ? t : (t.testName || t.name);
+                const tCat = (typeof t === "object" && t.category) ? t.category : "General";
+                return `
                                     <tr>
                                         <td style="text-align: center; font-weight: 700;">${(chunkIdx * 6) + idx + 1}</td>
                                         <td style="font-weight: 700;">
@@ -1750,7 +1945,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                                         <td style="text-align: right; font-weight: 800; font-family: monospace;">₹${pricing.price.toFixed(2)}</td>
                                     </tr>
                                 `;
-                            }).join("") : `
+            }).join("") : `
                                 <tr>
                                     <td colspan="4" style="text-align: center; color: #64748b; font-style: italic; padding: 12px;">
                                         No tests selected for this registration.
@@ -1884,9 +2079,15 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                 flex-direction: column;
                 justify-content: space-between;
                 flex: 1;
-                padding: 0 32px;
+                padding: 0 7.5%;
             }
             ${PATIENT_INFO_TABLE_CSS}
+            .receipt-content-inner .patient-info-table {
+                font-size: 10.5px;
+            }
+            .receipt-content-inner .patient-info-table td {
+                padding: 4.5px 6px;
+            }
             .section-title {
                 font-size: 10.5px;
                 font-weight: 800;
@@ -2129,7 +2330,7 @@ async function generateReceiptPDF(record, options = {}) {
         await resetBrowser();
         throw err;
     } finally {
-        if (page) await page.close().catch(() => {});
+        if (page) await page.close().catch(() => { });
     }
 }
 

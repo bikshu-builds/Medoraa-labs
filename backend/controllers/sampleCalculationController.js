@@ -118,12 +118,15 @@ exports.saveSampleCalculation = async (req, res) => {
           if (rawRanges.length === 0) {
             rawRanges = ["-"];
           }
+          const parsedOrder = Number(f.displayOrder);
+          const displayOrder = Number.isFinite(parsedOrder) && parsedOrder > 0 ? parsedOrder : null;
           return {
             outputName: String(f.outputName || "").trim(),
             outputKey: String(f.outputKey || "").trim(),
             unit: f.unit ? String(f.unit).trim() : "-",
             referenceRange: rawRanges.join("\n"),
             referenceRanges: rawRanges,
+            displayOrder,
             expression: String(f.expression || "").trim(),
           };
         });
@@ -215,6 +218,7 @@ exports.testSampleCalculation = async (req, res) => {
         unit: f.unit || "-",
         referenceRange: f.referenceRange || "-",
         referenceRanges: Array.isArray(f.referenceRanges) ? f.referenceRanges : undefined,
+        displayOrder: Number.isFinite(Number(f.displayOrder)) && Number(f.displayOrder) > 0 ? Number(f.displayOrder) : null,
       })),
     });
   } catch (err) {

@@ -48,6 +48,7 @@ interface DynamicParamDef {
     unit: string;
     referenceRange?: string;
     referenceRanges?: string[];
+    displayOrder?: number | null;
 }
 
 interface TestResultEntry {
@@ -68,6 +69,7 @@ interface TestResultEntry {
         unit: string;
         referenceRange?: string;
         referenceRanges?: string[];
+        displayOrder?: number | null;
         error?: string;
     }[];
     configSnapshot?: {
@@ -255,13 +257,13 @@ export default function AuthorizationDashboard() {
                 fetch(getApiUrl(`/api/admin/registrations/${selectedRecord._id}/tests-config`), {
                     headers: { "Authorization": `Bearer ${token}` }
                 })
-                .then(r => r.json())
-                .then(data => {
-                    if (data.success && data.data) {
-                        setTestConfigs(data.data);
-                    }
-                })
-                .catch(err => console.error("Error fetching test configs in authorization:", err));
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.success && data.data) {
+                            setTestConfigs(data.data);
+                        }
+                    })
+                    .catch(err => console.error("Error fetching test configs in authorization:", err));
             } else {
                 setTestConfigs({});
             }
@@ -324,10 +326,18 @@ export default function AuthorizationDashboard() {
         // 1. From saved configSnapshot if present
         if (item.configSnapshot?.parameters && Array.isArray(item.configSnapshot.parameters) && item.configSnapshot.parameters.length > 0) {
             return item.configSnapshot.parameters.map((sp: DynamicParamDef) => {
-                if ((!sp.referenceRanges || sp.referenceRanges.length === 0) && Array.isArray(freshParams)) {
+                if (Array.isArray(freshParams)) {
                     const matched = freshParams.find((fp: DynamicParamDef) => fp.key === sp.key);
-                    if (matched && Array.isArray(matched.referenceRanges) && matched.referenceRanges.length > 0) {
-                        return { ...sp, referenceRanges: matched.referenceRanges };
+                    if (matched) {
+                        const needsRanges = (!sp.referenceRanges || sp.referenceRanges.length === 0) && Array.isArray(matched.referenceRanges) && matched.referenceRanges.length > 0;
+                        const needsOrder = (sp.displayOrder === undefined || sp.displayOrder === null) && matched.displayOrder !== undefined && matched.displayOrder !== null;
+                        if (needsRanges || needsOrder) {
+                            return {
+                                ...sp,
+                                ...(needsRanges ? { referenceRanges: matched.referenceRanges } : {}),
+                                ...(needsOrder ? { displayOrder: matched.displayOrder } : {}),
+                            };
+                        }
                     }
                 }
                 return sp;
@@ -352,6 +362,26 @@ export default function AuthorizationDashboard() {
         return [];
     };
 
+    const getCalcDisplayOrder = (
+        item: TestResultEntry,
+        calc: NonNullable<TestResultEntry["calculatedOutputs"]>[number]
+    ): number | null => {
+        const directOrder = Number(calc.displayOrder);
+        if (Number.isFinite(directOrder) && directOrder > 0) {
+            return directOrder;
+        }
+        const testId = item.testId ? String(item.testId) : "";
+        const formulas = testId ? testConfigs[testId]?.calculationConfig?.formulas : null;
+        if (Array.isArray(formulas)) {
+            const matched = formulas.find((f: any) => f.outputKey === calc.key);
+            const matchedOrder = Number(matched?.displayOrder);
+            if (Number.isFinite(matchedOrder) && matchedOrder > 0) {
+                return matchedOrder;
+            }
+        }
+        return null;
+    };
+
     const handleDynamicInputChange = async (testIndex: number, paramKey: string, val: string) => {
         const item = editableResults[testIndex];
         const testId = item.testId ? String(item.testId) : "";
@@ -361,7 +391,7 @@ export default function AuthorizationDashboard() {
         setEditableResults(prev => {
             const copy = [...prev];
             const params = getInputParameters(copy[testIndex]);
-            
+
             // Re-generate summary for resultValue if multiple inputs
             let summary = copy[testIndex].resultValue;
             if (params.length > 1) {
@@ -783,9 +813,9 @@ export default function AuthorizationDashboard() {
 
     const handleBulkApprove = async () => {
         // Only bulk approve pending records that have entered test results
-        const pendingItems = registrations.filter(r => 
-            r.authorizationStatus === "PENDING" && 
-            r.testResults && 
+        const pendingItems = registrations.filter(r =>
+            r.authorizationStatus === "PENDING" &&
+            r.testResults &&
             r.testResults.some(isTestEntered)
         );
         if (pendingItems.length === 0) {
@@ -833,9 +863,9 @@ export default function AuthorizationDashboard() {
         return matchesSearch && r.authorizationStatus === statusFilter;
     });
 
-    const pendingCount = registrations.filter(r => 
-        r.authorizationStatus === "PENDING" && 
-        r.testResults && 
+    const pendingCount = registrations.filter(r =>
+        r.authorizationStatus === "PENDING" &&
+        r.testResults &&
         r.testResults.some(isTestEntered)
     ).length;
     const authorizedCount = registrations.filter(r => r.authorizationStatus === "AUTHORIZED").length;
@@ -940,8 +970,8 @@ export default function AuthorizationDashboard() {
                                     currentStatus !== "AUTHORIZED"
                                         ? "Report must be authorized before printing"
                                         : editableResults.length === 0
-                                        ? "No entered test results to print"
-                                        : `Download / Print Official Pathology Report (${editableResults.length} entered result${editableResults.length > 1 ? "s" : ""})`
+                                            ? "No entered test results to print"
+                                            : `Download / Print Official Pathology Report (${editableResults.length} entered result${editableResults.length > 1 ? "s" : ""})`
                                 }
                             >
                                 <Download className="w-3.5 h-3.5" />
@@ -967,8 +997,8 @@ export default function AuthorizationDashboard() {
                                 title={editableResults.length === 0 ? "No entered tests to authorize" : "Approve & Authorize Report"}
                             >
                                 {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-                                {pendingTests.length > 0 
-                                    ? `Authorize Entered Tests (${editableResults.length})` 
+                                {pendingTests.length > 0
+                                    ? `Authorize Entered Tests (${editableResults.length})`
                                     : "Approve & Authorize Report"}
                             </button>
                         </div>
@@ -1124,6 +1154,35 @@ export default function AuthorizationDashboard() {
                                         const isMultiInput = params.length > 1 || hasCalcs;
 
                                         if (isMultiInput) {
+                                            const orderedRows = [
+                                                ...params.map((param, pIdx) => {
+                                                    const parsedOrder = Number(param.displayOrder);
+                                                    return {
+                                                        kind: "param" as const,
+                                                        param,
+                                                        pIdx,
+                                                        order: Number.isFinite(parsedOrder) && parsedOrder > 0 ? parsedOrder : null,
+                                                        fallbackIdx: pIdx,
+                                                    };
+                                                }),
+                                                ...(Array.isArray(item.calculatedOutputs) ? item.calculatedOutputs : []).map((calc, cIdx) => ({
+                                                    kind: "calc" as const,
+                                                    calc,
+                                                    cIdx,
+                                                    order: getCalcDisplayOrder(item, calc),
+                                                    fallbackIdx: 10000 + cIdx,
+                                                })),
+                                            ].sort((a, b) => {
+                                                if (a.order !== null && b.order !== null) {
+                                                    if (a.order !== b.order) return a.order - b.order;
+                                                } else if (a.order !== null) {
+                                                    return -1;
+                                                } else if (b.order !== null) {
+                                                    return 1;
+                                                }
+                                                return a.fallbackIdx - b.fallbackIdx;
+                                            });
+
                                             return (
                                                 <React.Fragment key={idx}>
                                                     {/* Test Group Header Row */}
@@ -1155,54 +1214,139 @@ export default function AuthorizationDashboard() {
                                                         </td>
                                                     </tr>
 
-                                                    {/* Render each dynamic input field on its own distinct row */}
-                                                    {params.map((param, pIdx) => {
-                                                        const pVal = item.inputValues?.[param.key] ?? "";
-                                                        const pUnit = param.unit || item.unit || "-";
-                                                        const pRange = param.referenceRange || item.referenceRange || "-";
+                                                    {/* Render input fields & calculated outputs sorted by Report S.No (displayOrder) */}
+                                                    {orderedRows.map((entry) => {
+                                                        if (entry.kind === "param") {
+                                                            const { param, pIdx } = entry;
+                                                            const pVal = item.inputValues?.[param.key] ?? "";
+                                                            const pUnit = param.unit || item.unit || "-";
+                                                            const pRange = param.referenceRange || item.referenceRange || "-";
 
+                                                            return (
+                                                                <tr key={`${idx}-param-${param.key || pIdx}`} className="bg-white hover:bg-slate-50/70 transition-colors border-b border-slate-100">
+                                                                    <td className="py-2.5 px-4 pl-8 align-middle">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <span className="text-slate-400 text-xs font-mono">↳</span>
+                                                                            <div>
+                                                                                <span className="font-bold text-xs text-slate-800">
+                                                                                    {param.name || param.key}
+                                                                                </span>
+                                                                                <span className="text-[10px] text-slate-400 font-semibold ml-1.5">
+                                                                                    (Input {pIdx + 1})
+                                                                                </span>
+                                                                                {entry.order !== null && (
+                                                                                    <span className="ml-1.5 px-1.5 py-0.5 bg-slate-100 text-slate-600 text-[9px] font-black rounded">
+                                                                                        #{entry.order}
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                        </div>
+                                                                    </td>
+
+                                                                    <td className="py-2.5 px-3 align-middle">
+                                                                        <input
+                                                                            type="text"
+                                                                            placeholder={`Enter ${param.name}`}
+                                                                            value={pVal}
+                                                                            onChange={(e) => handleDynamicInputChange(idx, param.key, e.target.value)}
+                                                                            className="w-full px-3 py-1.5 bg-amber-50/50 border-2 border-amber-200 rounded text-xs font-black text-amber-950 outline-none focus:ring-1 focus:ring-amber-600 focus:border-amber-600 shadow-xs placeholder:text-amber-300"
+                                                                        />
+                                                                    </td>
+
+                                                                    <td className="py-2.5 px-3 align-middle">
+                                                                        <input
+                                                                            type="text"
+                                                                            placeholder="Unit"
+                                                                            value={pUnit}
+                                                                            onChange={(e) => handleParamUnitChange(idx, param.key, e.target.value)}
+                                                                            className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-800 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
+                                                                        />
+                                                                    </td>
+
+                                                                    <td className="py-2.5 px-3 align-top">
+                                                                        {(() => {
+                                                                            const ranges = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
+                                                                                ? param.referenceRanges
+                                                                                : (pRange && pRange !== "-" ? String(pRange).split("\n") : ["-"]);
+
+                                                                            return (
+                                                                                <div className="space-y-1.5 min-w-[200px]">
+                                                                                    {ranges.map((rangeVal: string, rIdx: number) => (
+                                                                                        <div key={rIdx} className="flex items-center gap-1.5">
+                                                                                            <input
+                                                                                                type="text"
+                                                                                                placeholder={rIdx === 0 ? "Reference Range" : `Range ${rIdx + 1}`}
+                                                                                                value={rangeVal === "-" && ranges.length > 1 ? "" : rangeVal}
+                                                                                                onChange={(e) => handleParamRangeChange(idx, param.key, e.target.value, rIdx)}
+                                                                                                className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-700 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
+                                                                                            />
+                                                                                            {ranges.length > 1 && (
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    onClick={() => handleRemoveParamRangeLine(idx, param.key, rIdx)}
+                                                                                                    className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer shrink-0"
+                                                                                                    title="Remove this reference range line"
+                                                                                                >
+                                                                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                                                                </button>
+                                                                                            )}
+                                                                                        </div>
+                                                                                    ))}
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => handleAddParamRangeLine(idx, param.key)}
+                                                                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded transition-colors cursor-pointer border border-amber-200"
+                                                                                    >
+                                                                                        <Plus className="w-3 h-3" />
+                                                                                        Add Range Line
+                                                                                    </button>
+                                                                                </div>
+                                                                            );
+                                                                        })()}
+                                                                    </td>
+
+                                                                    <td className="py-2.5 px-3 text-right align-middle">
+                                                                        <span className="text-[10px] font-bold text-slate-400 uppercase">
+                                                                            Input
+                                                                        </span>
+                                                                    </td>
+                                                                </tr>
+                                                            );
+                                                        }
+
+                                                        const { calc, cIdx } = entry;
                                                         return (
-                                                            <tr key={`${idx}-param-${param.key || pIdx}`} className="bg-white hover:bg-slate-50/70 transition-colors border-b border-slate-100">
+                                                            <tr key={`${idx}-calc-${calc.key || cIdx}`} className="bg-indigo-50/20 hover:bg-indigo-50/40 transition-colors border-b border-indigo-100/60">
                                                                 <td className="py-2.5 px-4 pl-8 align-middle">
                                                                     <div className="flex items-center gap-2">
-                                                                        <span className="text-slate-400 text-xs font-mono">↳</span>
-                                                                        <div>
-                                                                            <span className="font-bold text-xs text-slate-800">
-                                                                                {param.name || param.key}
+                                                                        <span className="text-indigo-400 text-xs">⚡</span>
+                                                                        <span className="font-bold text-xs text-indigo-950">
+                                                                            {calc.name}
+                                                                        </span>
+                                                                        <span className="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 text-[9px] font-black uppercase rounded">
+                                                                            Calculated
+                                                                        </span>
+                                                                        {entry.order !== null && (
+                                                                            <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 text-[9px] font-black rounded">
+                                                                                #{entry.order}
                                                                             </span>
-                                                                            <span className="text-[10px] text-slate-400 font-semibold ml-1.5">
-                                                                                (Input {pIdx + 1})
-                                                                            </span>
-                                                                        </div>
+                                                                        )}
                                                                     </div>
                                                                 </td>
 
                                                                 <td className="py-2.5 px-3 align-middle">
-                                                                    <input
-                                                                        type="text"
-                                                                        placeholder={`Enter ${param.name}`}
-                                                                        value={pVal}
-                                                                        onChange={(e) => handleDynamicInputChange(idx, param.key, e.target.value)}
-                                                                        className="w-full px-3 py-1.5 bg-amber-50/50 border-2 border-amber-200 rounded text-xs font-black text-amber-950 outline-none focus:ring-1 focus:ring-amber-600 focus:border-amber-600 shadow-xs placeholder:text-amber-300"
-                                                                    />
+                                                                    <div className="px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded font-black text-xs text-indigo-900 shadow-xs">
+                                                                        {calc.value !== null && calc.value !== undefined ? String(calc.value) : "—"}
+                                                                    </div>
                                                                 </td>
 
-                                                                <td className="py-2.5 px-3 align-middle">
-                                                                    <input
-                                                                        type="text"
-                                                                        placeholder="Unit"
-                                                                        value={pUnit}
-                                                                        onChange={(e) => handleParamUnitChange(idx, param.key, e.target.value)}
-                                                                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-800 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
-                                                                    />
+                                                                <td className="py-2.5 px-3 align-middle text-xs font-semibold text-slate-700">
+                                                                    {calc.unit || "-"}
                                                                 </td>
 
                                                                 <td className="py-2.5 px-3 align-top">
                                                                     {(() => {
-                                                                        const ranges = Array.isArray(param.referenceRanges) && param.referenceRanges.length > 0
-                                                                            ? param.referenceRanges
-                                                                            : (pRange && pRange !== "-" ? String(pRange).split("\n") : ["-"]);
-
+                                                                        const ranges = getCalcDefaultRanges(item, calc);
                                                                         return (
                                                                             <div className="space-y-1.5 min-w-[200px]">
                                                                                 {ranges.map((rangeVal: string, rIdx: number) => (
@@ -1211,13 +1355,13 @@ export default function AuthorizationDashboard() {
                                                                                             type="text"
                                                                                             placeholder={rIdx === 0 ? "Reference Range" : `Range ${rIdx + 1}`}
                                                                                             value={rangeVal === "-" && ranges.length > 1 ? "" : rangeVal}
-                                                                                            onChange={(e) => handleParamRangeChange(idx, param.key, e.target.value, rIdx)}
+                                                                                            onChange={(e) => handleCalcRangeChange(idx, calc.key, e.target.value, rIdx)}
                                                                                             className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-700 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
                                                                                         />
                                                                                         {ranges.length > 1 && (
                                                                                             <button
                                                                                                 type="button"
-                                                                                                onClick={() => handleRemoveParamRangeLine(idx, param.key, rIdx)}
+                                                                                                onClick={() => handleRemoveCalcRangeLine(idx, calc.key, rIdx)}
                                                                                                 className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer shrink-0"
                                                                                                 title="Remove this reference range line"
                                                                                             >
@@ -1228,7 +1372,7 @@ export default function AuthorizationDashboard() {
                                                                                 ))}
                                                                                 <button
                                                                                     type="button"
-                                                                                    onClick={() => handleAddParamRangeLine(idx, param.key)}
+                                                                                    onClick={() => handleAddCalcRangeLine(idx, calc.key)}
                                                                                     className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded transition-colors cursor-pointer border border-amber-200"
                                                                                 >
                                                                                     <Plus className="w-3 h-3" />
@@ -1240,85 +1384,13 @@ export default function AuthorizationDashboard() {
                                                                 </td>
 
                                                                 <td className="py-2.5 px-3 text-right align-middle">
-                                                                    <span className="text-[10px] font-bold text-slate-400 uppercase">
-                                                                        Input
+                                                                    <span className="text-[10px] font-black text-indigo-600 uppercase tracking-wider">
+                                                                        Auto
                                                                     </span>
                                                                 </td>
                                                             </tr>
                                                         );
                                                     })}
-
-                                                    {/* Formula Calculated Outputs if present */}
-                                                    {Array.isArray(item.calculatedOutputs) && item.calculatedOutputs.map((calc, cIdx) => (
-                                                        <tr key={`${idx}-calc-${calc.key || cIdx}`} className="bg-indigo-50/20 hover:bg-indigo-50/40 transition-colors border-b border-indigo-100/60">
-                                                            <td className="py-2.5 px-4 pl-8 align-middle">
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className="text-indigo-400 text-xs">⚡</span>
-                                                                    <span className="font-bold text-xs text-indigo-950">
-                                                                        {calc.name}
-                                                                    </span>
-                                                                    <span className="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 text-[9px] font-black uppercase rounded">
-                                                                        Calculated
-                                                                    </span>
-                                                                </div>
-                                                            </td>
-
-                                                            <td className="py-2.5 px-3 align-middle">
-                                                                <div className="px-3 py-1.5 bg-indigo-50 border border-indigo-200 rounded font-black text-xs text-indigo-900 shadow-xs">
-                                                                    {calc.value !== null && calc.value !== undefined ? String(calc.value) : "—"}
-                                                                </div>
-                                                            </td>
-
-                                                            <td className="py-2.5 px-3 align-middle text-xs font-semibold text-slate-700">
-                                                                {calc.unit || "-"}
-                                                            </td>
-
-                                                            <td className="py-2.5 px-3 align-top">
-                                                                {(() => {
-                                                                    const ranges = getCalcDefaultRanges(item, calc);
-                                                                    return (
-                                                                        <div className="space-y-1.5 min-w-[200px]">
-                                                                            {ranges.map((rangeVal: string, rIdx: number) => (
-                                                                                <div key={rIdx} className="flex items-center gap-1.5">
-                                                                                    <input
-                                                                                        type="text"
-                                                                                        placeholder={rIdx === 0 ? "Reference Range" : `Range ${rIdx + 1}`}
-                                                                                        value={rangeVal === "-" && ranges.length > 1 ? "" : rangeVal}
-                                                                                        onChange={(e) => handleCalcRangeChange(idx, calc.key, e.target.value, rIdx)}
-                                                                                        className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-semibold text-slate-700 outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-xs"
-                                                                                    />
-                                                                                    {ranges.length > 1 && (
-                                                                                        <button
-                                                                                            type="button"
-                                                                                            onClick={() => handleRemoveCalcRangeLine(idx, calc.key, rIdx)}
-                                                                                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer shrink-0"
-                                                                                            title="Remove this reference range line"
-                                                                                        >
-                                                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                                                        </button>
-                                                                                    )}
-                                                                                </div>
-                                                                            ))}
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => handleAddCalcRangeLine(idx, calc.key)}
-                                                                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 rounded transition-colors cursor-pointer border border-amber-200"
-                                                                            >
-                                                                                <Plus className="w-3 h-3" />
-                                                                                Add Range Line
-                                                                            </button>
-                                                                        </div>
-                                                                    );
-                                                                })()}
-                                                            </td>
-
-                                                            <td className="py-2.5 px-3 text-right align-middle">
-                                                                <span className="text-[10px] font-black text-indigo-600 uppercase tracking-wider">
-                                                                    Auto
-                                                                </span>
-                                                            </td>
-                                                        </tr>
-                                                    ))}
                                                 </React.Fragment>
                                             );
                                         }
@@ -1666,7 +1738,7 @@ export default function AuthorizationDashboard() {
                                                     {status === "AUTHORIZED" && <Check className="w-3 h-3" />}
                                                     {status === "PENDING" && enteredTests.length > 0 && <Clock className="w-3 h-3" />}
                                                     {status === "FLAGGED" && <AlertTriangle className="w-3 h-3" />}
-                                                    {status === "AUTHORIZED" 
+                                                    {status === "AUTHORIZED"
                                                         ? (pendingTestsCount > 0 ? `Partial Auth (${enteredTests.length}/${totalTestsCount})` : "Authorized")
                                                         : (enteredTests.length > 0 ? (pendingTestsCount > 0 ? `Pending (${enteredTests.length}/${totalTestsCount})` : "Pending Sign-Off") : "Awaiting Examiner")}
                                                 </span>
@@ -1693,8 +1765,8 @@ export default function AuthorizationDashboard() {
                                                             status !== "AUTHORIZED"
                                                                 ? "Download disabled — Awaiting Pathologist Authorization"
                                                                 : enteredTests.length === 0
-                                                                ? "Download disabled — No test results entered yet"
-                                                                : `Download / Print Official Pathology Report (${enteredTests.length} entered result${enteredTests.length > 1 ? "s" : ""})`
+                                                                    ? "Download disabled — No test results entered yet"
+                                                                    : `Download / Print Official Pathology Report (${enteredTests.length} entered result${enteredTests.length > 1 ? "s" : ""})`
                                                         }
                                                     >
                                                         <Download className="w-4 h-4" />

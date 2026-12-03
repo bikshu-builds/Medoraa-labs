@@ -222,6 +222,7 @@ const patientRegistrationSchema = new mongoose.Schema(
             unit: { type: String, trim: true, default: "" },
             referenceRange: { type: String, trim: true, default: "-" },
             referenceRanges: { type: [String], default: undefined },
+            displayOrder: { type: Number, default: null },
             error: { type: String, trim: true, default: null },
           },
         ],

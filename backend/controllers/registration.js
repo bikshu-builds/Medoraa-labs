@@ -149,32 +149,107 @@ exports.updateRegistrationTests = async (req, res) => {
       paymentStatus,
     } = req.body;
 
-    // Fetch sample master details to populate initial testResults array
+    const existingRegistration = await PatientRegistration.findById(req.params.id);
+    if (!existingRegistration) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Registration not found" });
+    }
+
+    const existingResultsRaw = Array.isArray(existingRegistration.testResults)
+      ? existingRegistration.testResults.map((tr) => (tr.toObject ? tr.toObject() : { ...tr }))
+      : [];
+
+    const hasEnteredObservation = (tr) => {
+      if (!tr) return false;
+      if (tr.resultValue && String(tr.resultValue).trim() !== "" && String(tr.resultValue).trim() !== "—") return true;
+      if (tr.inputValues && typeof tr.inputValues === "object" && Object.values(tr.inputValues).some((v) => v !== undefined && v !== null && String(v).trim() !== "")) return true;
+      if (Array.isArray(tr.calculatedOutputs) && tr.calculatedOutputs.some((co) => co && co.value !== null && co.value !== undefined)) return true;
+      return false;
+    };
+
+    const existingByTestId = new Map();
+    const existingByTestName = new Map();
+    existingResultsRaw.forEach((tr, idx) => {
+      if (tr.testId) {
+        const tid = String(tr.testId);
+        if (!existingByTestId.has(tid)) existingByTestId.set(tid, { tr, idx });
+      }
+      if (tr.testName) {
+        const tname = String(tr.testName).trim().toLowerCase();
+        if (tname && !existingByTestName.has(tname)) existingByTestName.set(tname, { tr, idx });
+      }
+    });
+
+    const consumedIndices = new Set();
+
+    // Fetch sample master details to merge with existing testResults (preserving any observed values)
     let initialTestResults = [];
     let calculatedSubtotal = 0;
     if (Array.isArray(testIds) && testIds.length > 0) {
       const samples = await Sample.find({ _id: { $in: testIds } });
-      initialTestResults = samples.map((s) => ({
-        testId: s._id,
-        testName: s.testName,
-        resultValue: "",
-        unit:
-          s.units && s.units !== "-"
-            ? s.units
-            : s.unit && s.unit !== "-"
-              ? s.unit
-              : "",
-        referenceRange: s.referenceRange || "-",
-        organ: s.organ || "-",
-        category: s.category || "-",
-        method: s.method || "-",
-        flag: "Normal",
-      }));
+      initialTestResults = samples.map((s) => {
+        const sid = String(s._id);
+        const sNameNorm = String(s.testName || "").trim().toLowerCase();
+        let matched = existingByTestId.get(sid);
+        if (!matched && sNameNorm) {
+          const byName = existingByTestName.get(sNameNorm);
+          if (byName && !consumedIndices.has(byName.idx)) {
+            matched = byName;
+          }
+        }
+
+        if (matched) {
+          consumedIndices.add(matched.idx);
+          const prev = matched.tr;
+          return {
+            ...prev,
+            testId: prev.testId || s._id,
+            testName: prev.testName || s.testName,
+            unit:
+              prev.unit !== undefined && prev.unit !== ""
+                ? prev.unit
+                : s.units && s.units !== "-"
+                  ? s.units
+                  : s.unit && s.unit !== "-"
+                    ? s.unit
+                    : "",
+            referenceRange: prev.referenceRange || s.referenceRange || "-",
+            organ: prev.organ && prev.organ !== "-" ? prev.organ : s.organ || "-",
+            category: prev.category && prev.category !== "-" ? prev.category : s.category || "-",
+            method: prev.method && prev.method !== "-" ? prev.method : s.method || "-",
+          };
+        }
+
+        return {
+          testId: s._id,
+          testName: s.testName,
+          resultValue: "",
+          unit:
+            s.units && s.units !== "-"
+              ? s.units
+              : s.unit && s.unit !== "-"
+                ? s.unit
+                : "",
+          referenceRange: s.referenceRange || "-",
+          organ: s.organ || "-",
+          category: s.category || "-",
+          method: s.method || "-",
+          flag: "Normal",
+        };
+      });
       calculatedSubtotal = samples.reduce(
         (sum, s) => sum + (parseFloat(s.patientPrice) || 0),
         0,
       );
     }
+
+    // Preserve any manually added Examiner rows (no master testId) that already have entered values
+    existingResultsRaw.forEach((tr, idx) => {
+      if (!consumedIndices.has(idx) && !tr.testId && hasEnteredObservation(tr)) {
+        initialTestResults.push(tr);
+      }
+    });
 
     const finalSubtotal =
       subtotal !== undefined ? subtotal : calculatedSubtotal;
@@ -380,9 +455,8 @@ exports.updateRegistrationAuthorization = async (req, res) => {
       paymentStatus,
     } = req.body;
 
-    const now = new Date();
-    const dateStr = now.toLocaleDateString();
-    const timeStr = now.toLocaleTimeString([], {
+    const { dateStr } = getFormattedDateTime();
+    const timeStr = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
     });
@@ -458,6 +532,7 @@ exports.updateRegistrationAuthorization = async (req, res) => {
                     unit: out.unit || "",
                     referenceRange: refRange || "-",
                     referenceRanges: refRanges,
+                    displayOrder: out.displayOrder ?? existingCalc?.displayOrder ?? null,
                     error: out.error || null,
                   });
                 }
@@ -607,6 +682,7 @@ exports.calculateTestFormulas = async (req, res) => {
           unit: out.unit || "",
           referenceRange: out.referenceRange || "-",
           referenceRanges: Array.isArray(out.referenceRanges) ? out.referenceRanges : undefined,
+          displayOrder: out.displayOrder ?? null,
           error: out.error || null,
         });
       }
@@ -756,8 +832,13 @@ exports.downloadReportPDF = async (req, res) => {
           } else if (Array.isArray(tr.configSnapshot.parameters) && Array.isArray(configMap[tid].parameters)) {
             tr.configSnapshot.parameters.forEach(p => {
               const matched = configMap[tid].parameters.find(cmp => cmp.key === p.key);
-              if (matched && (!p.referenceRanges || p.referenceRanges.length === 0) && matched.referenceRanges?.length > 0) {
-                p.referenceRanges = matched.referenceRanges;
+              if (matched) {
+                if ((!p.referenceRanges || p.referenceRanges.length === 0) && matched.referenceRanges?.length > 0) {
+                  p.referenceRanges = matched.referenceRanges;
+                }
+                if ((p.displayOrder === undefined || p.displayOrder === null) && matched.displayOrder != null) {
+                  p.displayOrder = matched.displayOrder;
+                }
               }
             });
           }
@@ -773,6 +854,9 @@ exports.downloadReportPDF = async (req, res) => {
               }
               if ((!co.referenceRanges || co.referenceRanges.length === 0 || (co.referenceRanges.length === 1 && co.referenceRanges[0] === "-")) && Array.isArray(matchedFormula.referenceRanges) && matchedFormula.referenceRanges.length > 0) {
                 co.referenceRanges = matchedFormula.referenceRanges;
+              }
+              if ((co.displayOrder === undefined || co.displayOrder === null) && matchedFormula.displayOrder != null) {
+                co.displayOrder = matchedFormula.displayOrder;
               }
             }
           });
@@ -1136,8 +1220,13 @@ exports.downloadReportHTML = async (req, res) => {
           } else if (Array.isArray(tr.configSnapshot.parameters) && Array.isArray(configMap[tid].parameters)) {
             tr.configSnapshot.parameters.forEach(p => {
               const matched = configMap[tid].parameters.find(cmp => cmp.key === p.key);
-              if (matched && (!p.referenceRanges || p.referenceRanges.length === 0) && matched.referenceRanges?.length > 0) {
-                p.referenceRanges = matched.referenceRanges;
+              if (matched) {
+                if ((!p.referenceRanges || p.referenceRanges.length === 0) && matched.referenceRanges?.length > 0) {
+                  p.referenceRanges = matched.referenceRanges;
+                }
+                if ((p.displayOrder === undefined || p.displayOrder === null) && matched.displayOrder != null) {
+                  p.displayOrder = matched.displayOrder;
+                }
               }
             });
           }
@@ -1153,6 +1242,9 @@ exports.downloadReportHTML = async (req, res) => {
               }
               if ((!co.referenceRanges || co.referenceRanges.length === 0 || (co.referenceRanges.length === 1 && co.referenceRanges[0] === "-")) && Array.isArray(matchedFormula.referenceRanges) && matchedFormula.referenceRanges.length > 0) {
                 co.referenceRanges = matchedFormula.referenceRanges;
+              }
+              if ((co.displayOrder === undefined || co.displayOrder === null) && matchedFormula.displayOrder != null) {
+                co.displayOrder = matchedFormula.displayOrder;
               }
             }
           });

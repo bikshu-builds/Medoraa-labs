@@ -211,6 +211,9 @@ exports.saveSampleInputConfig = async (req, res) => {
       }
       const combinedRange = rawRanges.join("\n");
 
+      const parsedOrder = Number(param.displayOrder);
+      const displayOrder = Number.isFinite(parsedOrder) && parsedOrder > 0 ? parsedOrder : i + 1;
+
       cleanParameters.push({
         key,
         name,
@@ -218,6 +221,7 @@ exports.saveSampleInputConfig = async (req, res) => {
         referenceRange: combinedRange,
         referenceRanges: rawRanges,
         subCategory: param.subCategory && String(param.subCategory).trim() !== "" ? String(param.subCategory).trim() : "",
+        displayOrder,
       });
     }
 

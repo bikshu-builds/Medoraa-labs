@@ -29,6 +29,7 @@ interface ParameterRow {
   referenceRange: string;
   referenceRanges?: string[];
   subCategory?: string;
+  displayOrder?: number | null;
   isKeyCustomized?: boolean;
 }
 
@@ -39,6 +40,7 @@ interface FormulaRow {
   referenceRange: string;
   referenceRanges?: string[];
   expression: string;
+  displayOrder?: number | null;
   isKeyCustomized?: boolean;
 }
 
@@ -76,7 +78,7 @@ export default function SampleInputConfigPage() {
   // Input Fields State
   const [inputCount, setInputCount] = useState<number>(1);
   const [parameters, setParameters] = useState<ParameterRow[]>([
-    { key: "result", name: "Result", unit: "-", referenceRange: "-", referenceRanges: ["-"], subCategory: "", isKeyCustomized: false },
+    { key: "result", name: "Result", unit: "-", referenceRange: "-", referenceRanges: ["-"], subCategory: "", displayOrder: 1, isKeyCustomized: false },
   ]);
 
   // Formulas State
@@ -125,11 +127,12 @@ export default function SampleInputConfigPage() {
         const rawParams = dataInputs.data.parameters || [];
         if (rawParams.length > 0) {
           setParameters(
-            rawParams.map((p: any) => {
+            rawParams.map((p: any, idx: number) => {
               let ranges = Array.isArray(p.referenceRanges) && p.referenceRanges.length > 0
                 ? p.referenceRanges.map((r: any) => String(r || "").trim()).filter(Boolean)
                 : (p.referenceRange ? String(p.referenceRange).split("\n").map((r) => r.trim()).filter(Boolean) : []);
               if (ranges.length === 0) ranges = ["-"];
+              const parsedOrder = Number(p.displayOrder);
               return {
                 key: p.key || "",
                 name: p.name || "",
@@ -137,13 +140,14 @@ export default function SampleInputConfigPage() {
                 referenceRange: ranges.join("\n"),
                 referenceRanges: ranges,
                 subCategory: p.subCategory || "",
+                displayOrder: Number.isFinite(parsedOrder) && parsedOrder > 0 ? parsedOrder : idx + 1,
                 isKeyCustomized: true,
               };
             })
           );
           setInputCount(rawParams.length);
         } else {
-          setParameters([{ key: "result", name: "Result", unit: "-", referenceRange: "-", referenceRanges: ["-"], subCategory: "", isKeyCustomized: false }]);
+          setParameters([{ key: "result", name: "Result", unit: "-", referenceRange: "-", referenceRanges: ["-"], subCategory: "", displayOrder: 1, isKeyCustomized: false }]);
           setInputCount(1);
         }
       }
@@ -167,6 +171,7 @@ export default function SampleInputConfigPage() {
                 ? f.referenceRanges.map((r: any) => String(r || "").trim()).filter(Boolean)
                 : (f.referenceRange ? String(f.referenceRange).split("\n").map((r) => r.trim()).filter(Boolean) : []);
               if (ranges.length === 0) ranges = ["-"];
+              const parsedOrder = Number(f.displayOrder);
               return {
                 outputKey: f.outputKey || "",
                 outputName: f.outputName || "",
@@ -174,6 +179,7 @@ export default function SampleInputConfigPage() {
                 referenceRange: ranges.join("\n"),
                 referenceRanges: ranges,
                 expression: f.expression || "",
+                displayOrder: Number.isFinite(parsedOrder) && parsedOrder > 0 ? parsedOrder : null,
                 isKeyCustomized: true,
               };
             })
@@ -205,6 +211,7 @@ export default function SampleInputConfigPage() {
         const additions: ParameterRow[] = [];
         // Inherit subCategory from last parameter if any
         const lastSubCategory = prev.length > 0 ? (prev[prev.length - 1].subCategory || "") : "";
+        const maxOrder = [...prev.map((p) => Number(p.displayOrder) || 0), ...formulas.map((f) => Number(f.displayOrder) || 0)].reduce((m, n) => Math.max(m, n), 0);
         for (let i = prev.length; i < target; i++) {
           const defaultName = i === 0 ? "Result" : `Parameter ${i + 1}`;
           additions.push({
@@ -214,6 +221,7 @@ export default function SampleInputConfigPage() {
             referenceRange: "-",
             referenceRanges: ["-"],
             subCategory: lastSubCategory,
+            displayOrder: maxOrder + 1 + (i - prev.length),
             isKeyCustomized: false,
           });
         }
@@ -235,19 +243,33 @@ export default function SampleInputConfigPage() {
     const subCat = name.trim();
     const nextIdx = parameters.length;
     const defaultName = `Parameter ${nextIdx + 1}`;
-    setParameters((prev) => [
-      ...prev,
-      {
-        name: defaultName,
-        key: toCamelCaseKey(defaultName, nextIdx, "param"),
-        unit: "-",
-        referenceRange: "-",
-        referenceRanges: ["-"],
-        subCategory: subCat,
-        isKeyCustomized: false,
-      },
-    ]);
+    setParameters((prev) => {
+      const maxOrder = [...prev.map((p) => Number(p.displayOrder) || 0), ...formulas.map((f) => Number(f.displayOrder) || 0)].reduce((m, n) => Math.max(m, n), 0);
+      return [
+        ...prev,
+        {
+          name: defaultName,
+          key: toCamelCaseKey(defaultName, nextIdx, "param"),
+          unit: "-",
+          referenceRange: "-",
+          referenceRanges: ["-"],
+          subCategory: subCat,
+          displayOrder: maxOrder + 1,
+          isKeyCustomized: false,
+        },
+      ];
+    });
     setInputCount((prev) => prev + 1);
+  };
+
+  const handleInputDisplayOrderChange = (index: number, rawVal: string) => {
+    const trimmed = rawVal.trim();
+    const parsed = trimmed === "" ? null : Math.max(1, parseInt(trimmed, 10) || 1);
+    setParameters((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], displayOrder: parsed };
+      return updated;
+    });
   };
 
   const handleInputSubCategoryChange = (index: number, newSubCategory: string) => {
@@ -345,6 +367,7 @@ export default function SampleInputConfigPage() {
   const handleAddFormulaRow = () => {
     const nextIdx = formulas.length;
     const defaultName = nextIdx === 0 ? "Calculated Output" : `Calculated Output ${nextIdx + 1}`;
+    const maxOrder = [...parameters.map((p) => Number(p.displayOrder) || 0), ...formulas.map((f) => Number(f.displayOrder) || 0)].reduce((m, n) => Math.max(m, n), 0);
     const newFormula: FormulaRow = {
       outputName: defaultName,
       outputKey: toCamelCaseKey(defaultName, nextIdx, "calc"),
@@ -352,10 +375,21 @@ export default function SampleInputConfigPage() {
       referenceRange: "-",
       referenceRanges: ["-"],
       expression: "",
+      displayOrder: maxOrder + 1,
       isKeyCustomized: false,
     };
     setFormulas([...formulas, newFormula]);
     setFocusedFormulaIndex(nextIdx);
+  };
+
+  const handleFormulaDisplayOrderChange = (index: number, rawVal: string) => {
+    const trimmed = rawVal.trim();
+    const parsed = trimmed === "" ? null : Math.max(1, parseInt(trimmed, 10) || 1);
+    setFormulas((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], displayOrder: parsed };
+      return updated;
+    });
   };
 
   const handleRemoveFormulaRow = (index: number) => {
@@ -546,11 +580,12 @@ export default function SampleInputConfigPage() {
         },
         body: JSON.stringify({
           inputCount: parameters.length,
-          parameters: parameters.map((p) => {
+          parameters: parameters.map((p, idx) => {
             const rawRanges = Array.isArray(p.referenceRanges) && p.referenceRanges.length > 0
               ? p.referenceRanges.map((r) => r.trim()).filter(Boolean)
               : (p.referenceRange || "").split("\n").map((r) => r.trim()).filter(Boolean);
             const finalRanges = rawRanges.length > 0 ? rawRanges : ["-"];
+            const orderVal = Number(p.displayOrder);
             return {
               key: p.key.trim(),
               name: p.name.trim(),
@@ -558,6 +593,7 @@ export default function SampleInputConfigPage() {
               referenceRange: finalRanges.join("\n"),
               referenceRanges: finalRanges,
               subCategory: (p.subCategory || "").trim(),
+              displayOrder: Number.isFinite(orderVal) && orderVal > 0 ? orderVal : idx + 1,
             };
           }),
         }),
@@ -582,6 +618,7 @@ export default function SampleInputConfigPage() {
               ? f.referenceRanges.map((r) => r.trim()).filter(Boolean)
               : (f.referenceRange || "").split("\n").map((r) => r.trim()).filter(Boolean);
             const finalRanges = rawRanges.length > 0 ? rawRanges : ["-"];
+            const orderVal = Number(f.displayOrder);
             return {
               outputName: f.outputName.trim(),
               outputKey: f.outputKey.trim(),
@@ -589,6 +626,7 @@ export default function SampleInputConfigPage() {
               referenceRange: finalRanges.join("\n"),
               referenceRanges: finalRanges,
               expression: f.expression.trim(),
+              displayOrder: Number.isFinite(orderVal) && orderVal > 0 ? orderVal : null,
             };
           }),
         }),
@@ -642,6 +680,7 @@ export default function SampleInputConfigPage() {
               referenceRange: finalRanges.join("\n"),
               referenceRanges: finalRanges,
               expression: f.expression.trim(),
+              displayOrder: f.displayOrder && f.displayOrder > 0 ? Number(f.displayOrder) : null,
             };
           }),
           values: testValues,
@@ -673,7 +712,7 @@ export default function SampleInputConfigPage() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      
+
       {/* Top Header & Navigation Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 rounded-2xl shadow-xs">
         <div className="flex items-center gap-3">
@@ -789,12 +828,12 @@ export default function SampleInputConfigPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          
+
           {/* ========================================================================= */}
           {/* SECTION 1: DYNAMIC INPUT FIELDS CONFIGURATION                            */}
           {/* ========================================================================= */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
-            
+
             {/* Section 1 Header */}
             <div className="p-5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
@@ -853,8 +892,11 @@ export default function SampleInputConfigPage() {
               <table className="w-full text-left border-collapse min-w-[850px]">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
-                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-14 text-center">
+                    <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-12 text-center">
                       S.No
+                    </th>
+                    <th className="py-3 px-3 text-[10px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-widest w-24 text-center">
+                      Report S.No
                     </th>
                     <th className="py-3 px-4 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-48">
                       Sub-Category Heading
@@ -881,6 +923,17 @@ export default function SampleInputConfigPage() {
                     <tr key={index} className="hover:bg-blue-50/30 dark:hover:bg-slate-800/30 transition-colors">
                       <td className="py-3.5 px-4 text-xs font-black text-slate-500 dark:text-slate-400 text-center">
                         {index + 1}
+                      </td>
+                      <td className="py-3.5 px-3 text-center">
+                        <input
+                          type="number"
+                          min={1}
+                          value={param.displayOrder ?? ""}
+                          onChange={(e) => handleInputDisplayOrderChange(index, e.target.value)}
+                          placeholder={`${index + 1}`}
+                          title="Report print serial number (lower numbers print first)"
+                          className="w-16 mx-auto text-center px-2 py-1.5 bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-black text-indigo-700 dark:text-indigo-300 outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all"
+                        />
                       </td>
                       <td className="py-3.5 px-4">
                         <input
@@ -1008,7 +1061,7 @@ export default function SampleInputConfigPage() {
           {/* SECTION 2: FORMULAS CONFIGURATION                                         */}
           {/* ========================================================================= */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden space-y-0">
-            
+
             {/* Section 2 Header */}
             <div className="p-5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
@@ -1105,6 +1158,9 @@ export default function SampleInputConfigPage() {
                         <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-12 text-center">
                           #
                         </th>
+                        <th className="py-3 px-3 text-[10px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-widest w-24 text-center">
+                          Report S.No
+                        </th>
                         <th className="py-3 px-3 text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest w-44">
                           Output Name *
                         </th>
@@ -1132,14 +1188,25 @@ export default function SampleInputConfigPage() {
                           <tr
                             key={index}
                             onClick={() => setFocusedFormulaIndex(index)}
-                            className={`transition-colors cursor-pointer ${
-                              isFocused
-                                ? "bg-blue-50/40 dark:bg-blue-950/20"
-                                : "hover:bg-slate-50/50 dark:hover:bg-slate-800/20"
-                            }`}
+                            className={`transition-colors cursor-pointer ${isFocused
+                              ? "bg-blue-50/40 dark:bg-blue-950/20"
+                              : "hover:bg-slate-50/50 dark:hover:bg-slate-800/20"
+                              }`}
                           >
                             <td className="py-3.5 px-3 text-xs font-black text-slate-500 dark:text-slate-400 text-center">
                               {index + 1}
+                            </td>
+
+                            <td className="py-3.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="number"
+                                min={1}
+                                value={formula.displayOrder ?? ""}
+                                onChange={(e) => handleFormulaDisplayOrderChange(index, e.target.value)}
+                                placeholder="Auto"
+                                title="Report print serial number (lower numbers print first; leave blank to print after numbered fields)"
+                                className="w-16 mx-auto text-center px-2 py-1.5 bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-black text-indigo-700 dark:text-indigo-300 outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-900 transition-all"
+                              />
                             </td>
 
                             <td className="py-3.5 px-3">
@@ -1262,6 +1329,83 @@ export default function SampleInputConfigPage() {
               </div>
             )}
           </div>
+
+          {/* Report Print Sequence Preview */}
+          {(parameters.length > 1 || formulas.length > 0) && (() => {
+            const previewItems = [
+              ...parameters.map((p, idx) => ({
+                kind: "Input" as const,
+                label: (p.name || p.key || `Input ${idx + 1}`).trim(),
+                order: p.displayOrder && p.displayOrder > 0 ? Number(p.displayOrder) : null,
+                fallbackIdx: idx,
+              })),
+              ...formulas.map((f, idx) => ({
+                kind: "Calc" as const,
+                label: (f.outputName || f.outputKey || `Calc ${idx + 1}`).trim(),
+                order: f.displayOrder && f.displayOrder > 0 ? Number(f.displayOrder) : null,
+                fallbackIdx: 10000 + idx,
+              })),
+            ].sort((a, b) => {
+              if (a.order !== null && b.order !== null) {
+                if (a.order !== b.order) return a.order - b.order;
+              } else if (a.order !== null) {
+                return -1;
+              } else if (b.order !== null) {
+                return 1;
+              }
+              return a.fallbackIdx - b.fallbackIdx;
+            });
+
+            const orderCounts: Record<number, number> = {};
+            previewItems.forEach((item) => {
+              if (item.order !== null) {
+                orderCounts[item.order] = (orderCounts[item.order] || 0) + 1;
+              }
+            });
+            const duplicateOrders = Object.entries(orderCounts)
+              .filter(([, count]) => count > 1)
+              .map(([num]) => Number(num));
+
+            return (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                      Report Print Sequence Preview
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      (Pathology report rows print in this exact top-to-bottom order)
+                    </span>
+                  </div>
+                  {duplicateOrders.length > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                      Duplicate Report S.No ({duplicateOrders.join(", ")}) — ties preserve default order
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {previewItems.map((item, idx) => (
+                    <div
+                      key={`${item.kind}-${idx}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${
+                        item.kind === "Calc"
+                          ? "bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200"
+                          : "bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                      }`}
+                    >
+                      <span className="px-1.5 py-0.5 rounded-md bg-white/90 dark:bg-slate-900 text-[10px] font-black text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700">
+                        {item.order !== null ? `#${item.order}` : "Auto"}
+                      </span>
+                      <span>{item.label}</span>
+                      <span className="text-[10px] font-extrabold uppercase opacity-65">
+                        {item.kind}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Section 3: Live Simulator (if formulas exist) */}
           {formulas.length > 0 && (

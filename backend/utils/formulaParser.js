@@ -576,6 +576,7 @@ function evaluateFormulaChain(formulas, inputValues = {}, executionOrder = null)
         unit: formula.unit || "",
         referenceRange: formula.referenceRange || "-",
         referenceRanges: Array.isArray(formula.referenceRanges) ? formula.referenceRanges : undefined,
+        displayOrder: Number.isFinite(Number(formula.displayOrder)) && Number(formula.displayOrder) > 0 ? Number(formula.displayOrder) : null,
         value: rounded,
       };
     } catch (err) {
@@ -585,6 +586,7 @@ function evaluateFormulaChain(formulas, inputValues = {}, executionOrder = null)
         unit: formula.unit || "",
         referenceRange: formula.referenceRange || "-",
         referenceRanges: Array.isArray(formula.referenceRanges) ? formula.referenceRanges : undefined,
+        displayOrder: Number.isFinite(Number(formula.displayOrder)) && Number(formula.displayOrder) > 0 ? Number(formula.displayOrder) : null,
         value: null,
         error: err.message,
       };

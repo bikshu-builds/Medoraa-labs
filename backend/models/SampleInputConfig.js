@@ -31,6 +31,10 @@ const parameterSchema = new mongoose.Schema(
       default: "",
       trim: true,
     },
+    displayOrder: {
+      type: Number,
+      default: null,
+    },
   },
   { _id: false }
 );

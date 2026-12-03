@@ -26,11 +26,11 @@ assert.ok(html.includes("Patient Name:</span> <span class=\"patient-info-value\"
 assert.ok(html.includes("Age:</span> <span class=\"patient-info-value\">77 Years</span>"));
 assert.ok(html.includes("Gender:</span> <span class=\"patient-info-value\">Female</span>"));
 assert.ok(html.includes("Referred By Dr.:</span> <span class=\"patient-info-value\">Dr A. Purnanand. DM Cardiology</span>"));
-assert.ok(html.includes("Sample Date:</span> <span class=\"patient-info-value\">01-12-2026</span>"));
-assert.ok(html.includes("Report Date:</span> <span class=\"patient-info-value\">01-12-2026</span>"));
+assert.ok(html.includes("Sample Date:</span> <span class=\"patient-info-value\" style=\"white-space: nowrap;\">01-12-2026</span>"));
+assert.ok(html.includes("Report Date:</span> <span class=\"patient-info-value\" style=\"white-space: nowrap;\">01-12-2026</span>"));
 assert.ok(html.includes("Sample Drawn By:</span> <span class=\"patient-info-value\">Medoraa Labs</span>"));
 assert.ok(html.includes("Sample Type:</span> <span class=\"patient-info-value\">Na-ci-Blood</span>"));
-assert.ok(html.includes("Sample ID:</span> <span class=\"patient-info-value\">26120116305</span>"));
+assert.ok(html.includes("Sample ID:</span> <span class=\"patient-info-value\" style=\"white-space: nowrap;\">26120116305</span>"));
 assert.ok(!html.includes("patient-card"), "Old rounded patient-card should be removed from receipt");
 assert.ok(html.includes("Total Net Amount:"), "Receipt totals summary should still render");
 assert.ok(html.includes("AUTHORIZED SIGNATURE"), "Receipt signatures should still render");

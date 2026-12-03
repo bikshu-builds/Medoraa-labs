@@ -26,6 +26,10 @@ const formulaSchema = new mongoose.Schema(
       type: [String],
       default: undefined,
     },
+    displayOrder: {
+      type: Number,
+      default: null,
+    },
     expression: {
       type: String,
       required: true,
