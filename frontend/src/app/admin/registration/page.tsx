@@ -49,6 +49,7 @@ import {
 import { getApiUrl } from "@/lib/api";
 import { printPdfDirect } from "@/lib/pdfPrinter";
 import { cn } from "@/lib/utils";
+import { normalizeContainerKey, resolveContainerDisplay, hasContainerAlias } from "@/lib/containerAlias";
 import JsBarcode from "jsbarcode";
 import * as XLSX from "xlsx";
 import PathologyReportModal from "../components/PathologyReportModal";
@@ -93,7 +94,11 @@ const Barcode: React.FC<BarcodeProps> = ({
 };
 
 // Container badge color and text parser for thermal sample labels
-const getContainerBadgeInfo = (test: any, samplesList: any[] = []) => {
+const getContainerBadgeInfo = (
+  test: any,
+  samplesList: any[] = [],
+  aliasMap: Record<string, string> = {},
+) => {
   let containerStr = "";
   let testNameStr = "";
 
@@ -162,15 +167,17 @@ const getContainerBadgeInfo = (test: any, samplesList: any[] = []) => {
     bgColor = "#db2777";
   }
 
-  // Clean text to show on badge (extract non-color container name)
-  let cleanedText = containerUpper
-    .replace(/\(|\)/g, " ")
-    .replace(
-      /\b(RED|VIOLET|LAVENDER|PURPLE|YELLOW|BLUE|GREEN|GREY|GRAY|BLACK|ORANGE|PINK|CAP|TUBE|COLOR|TOP|BOTTLE|CONTAINER|VACUTAINER)\b/gi,
-      "",
-    )
-    .replace(/\s+/g, " ")
-    .trim();
+  // Clean text to show on badge (use configured nickname if present, otherwise extract short label)
+  let cleanedText = hasContainerAlias(containerStr, aliasMap)
+    ? resolveContainerDisplay(containerStr, aliasMap).toUpperCase()
+    : containerUpper
+        .replace(/\(|\)/g, " ")
+        .replace(
+          /\b(RED|VIOLET|LAVENDER|PURPLE|YELLOW|BLUE|GREEN|GREY|GRAY|BLACK|ORANGE|PINK|CAP|TUBE|COLOR|TOP|BOTTLE|CONTAINER|VACUTAINER)\b/gi,
+          "",
+        )
+        .replace(/\s+/g, " ")
+        .trim();
 
   if (!cleanedText) {
     if (/RED/i.test(containerUpper)) cleanedText = "PLAIN";
@@ -401,9 +408,9 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
               </div>
             )}
             {filteredOptions.length > 0 ? (
-              filteredOptions.map((opt) => (
+              filteredOptions.map((opt, idx) => (
                 <div
-                  key={opt}
+                  key={`${opt}-${idx}`}
                   onClick={() => {
                     onChange(opt);
                     setIsOpen(false);
@@ -806,6 +813,7 @@ const PatientRegistrationForm: React.FC = () => {
   const [showContainerModal, setShowContainerModal] = useState(false);
   const [isPriceListModalOpen, setIsPriceListModalOpen] = useState(false);
   const [availableSamples, setAvailableSamples] = useState<any[]>([]);
+  const [containerAliases, setContainerAliases] = useState<Record<string, string>>({});
   const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
   const [isLoadingSamples, setIsLoadingSamples] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -953,6 +961,9 @@ const PatientRegistrationForm: React.FC = () => {
         headers: { Authorization: `Bearer ${token}` },
       });
       const setData = await setRes.json();
+      if (setData.success && setData.data?.containerAliases && typeof setData.data.containerAliases === "object") {
+        setContainerAliases(setData.data.containerAliases);
+      }
       if (setData.success && setData.data?.upiQrCode) {
         setAdminQrCode(setData.data.upiQrCode);
       } else {
@@ -2139,16 +2150,20 @@ const PatientRegistrationForm: React.FC = () => {
       .filter((s) => selectedTestIds.includes(s._id))
       .forEach((s) => {
         const raw = (s.container || s.Container || "").trim();
-        const cleanName =
+        const rawClean =
           !raw || raw === "-" || raw.toLowerCase() === "none"
             ? "General Container"
             : raw;
-        const normKey = cleanName.toLowerCase().replace(/\s+/g, " ");
-        const badge = getContainerBadgeInfo(s, availableSamples);
+        const displayName =
+          rawClean === "General Container"
+            ? rawClean
+            : resolveContainerDisplay(rawClean, containerAliases);
+        const normKey = normalizeContainerKey(displayName);
+        const badge = getContainerBadgeInfo(s, availableSamples, containerAliases);
 
         if (!map.has(normKey)) {
           map.set(normKey, {
-            name: cleanName,
+            name: displayName,
             badge,
             tests: [s.testName || s.name || "Test"],
           });
@@ -2162,7 +2177,7 @@ const PatientRegistrationForm: React.FC = () => {
       });
 
     return Array.from(map.values());
-  }, [availableSamples, selectedTestIds]);
+  }, [availableSamples, selectedTestIds, containerAliases]);
 
   return (
     <div className="font-sans pb-6 dark:text-slate-100">
@@ -2607,8 +2622,11 @@ const PatientRegistrationForm: React.FC = () => {
                                     </span>
                                   )}
                                   {sample.container && sample.container !== "-" && (
-                                    <span className="px-2 py-0.5 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-[8px] font-extrabold uppercase tracking-wide rounded border border-teal-200/60 dark:border-teal-800/60">
-                                      Container: {sample.container}
+                                    <span
+                                      className="px-2 py-0.5 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-[8px] font-extrabold uppercase tracking-wide rounded border border-teal-200/60 dark:border-teal-800/60"
+                                      title={hasContainerAlias(sample.container, containerAliases) ? `Backend: ${sample.container}` : undefined}
+                                    >
+                                      Container: {resolveContainerDisplay(sample.container, containerAliases)}
                                     </span>
                                   )}
                                 </div>
@@ -2784,7 +2802,7 @@ const PatientRegistrationForm: React.FC = () => {
                                 </p>
                                 <p className="text-[9px] text-slate-400 font-bold uppercase tracking-wider mt-0.5 truncate">
                                   {t.category}
-                                  {t.container && t.container !== "-" ? ` • ${t.container}` : ""}
+                                  {t.container && t.container !== "-" ? ` • ${resolveContainerDisplay(t.container, containerAliases)}` : ""}
                                 </p>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
@@ -4677,7 +4695,7 @@ const PatientRegistrationForm: React.FC = () => {
                   <div className="space-y-3 text-left">
                     <SearchableSelect
                       label="Select Hospital (Optional)"
-                      options={hospitals.map((h) => h.hospitalName)}
+                      options={Array.from(new Set(hospitals.map((h) => h.hospitalName).filter(Boolean)))}
                       value={
                         formData.selectedHospital === "Self"
                           ? ""
@@ -6146,6 +6164,7 @@ const PatientRegistrationForm: React.FC = () => {
         onRefresh={fetchSamples}
         onSelectTest={showTestSelection ? toggleTestSelection : undefined}
         selectedTestIds={selectedTestIds}
+        containerAliases={containerAliases}
       />
     </div>
   );

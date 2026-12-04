@@ -52,6 +52,7 @@ const {
 } = require("../controllers/profile");
 const {
     getSettings,
+    updateContainerAliases,
     uploadQrCode,
     deleteQrCode
 } = require("../controllers/settings");
@@ -111,6 +112,7 @@ router.delete("/profiles/:id", deleteProfile);
 
 // Settings & Configuration Routes
 router.get("/settings", getSettings);
+router.put("/settings/container-aliases", updateContainerAliases);
 
 // Admin-only Mutation Routes
 router.use(adminMiddleware);

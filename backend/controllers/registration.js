@@ -6,6 +6,7 @@ const Counter = require("../models/Counter");
 const Sample = require("../models/Sample");
 const SampleInputConfig = require("../models/SampleInputConfig");
 const SampleCalculation = require("../models/SampleCalculation");
+const Settings = require("../models/Settings");
 const {
   evaluateFormulaChain,
   validateFormulaChain,
@@ -905,10 +906,12 @@ exports.downloadReportPDF = async (req, res) => {
     const duplex = req.query.duplex === 'true';
 
     // Generate PDF Buffer
+    const labSettings = await Settings.findOne().select("containerAliases").lean();
     const pdfBuffer = await generatePathologyPDF(registration, {
       includeHeaderFooter,
       autoPrint,
       duplex,
+      containerAliases: labSettings?.containerAliases || {},
       _timing: timing,
     });
 
@@ -1125,11 +1128,13 @@ exports.downloadReceiptPDF = async (req, res) => {
 
     const autoPrint = req.query.autoprint === 'true' || req.query.print === 'true';
     const duplex = req.query.duplex === 'true';
+    const labSettings = await Settings.findOne().select("containerAliases").lean();
 
     const pdfBuffer = await generateReceiptPDF(registration, {
       includeHeaderFooter,
       autoPrint,
       duplex,
+      containerAliases: labSettings?.containerAliases || {},
       _timing: timing,
     });
 
@@ -1253,7 +1258,11 @@ exports.downloadReportHTML = async (req, res) => {
     }
 
     const includeHeaderFooter = req.query.header !== 'false' && req.query.withHeader !== 'false';
-    const html = buildPathologyReportHTML(registration, { includeHeaderFooter });
+    const labSettings = await Settings.findOne().select("containerAliases").lean();
+    const html = buildPathologyReportHTML(registration, {
+      includeHeaderFooter,
+      containerAliases: labSettings?.containerAliases || {},
+    });
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
@@ -1288,7 +1297,11 @@ exports.downloadReceiptHTML = async (req, res) => {
 
     const autoPrint = req.query.autoprint === 'true';
     const includeHeaderFooter = req.query.header !== 'false' && req.query.withHeader !== 'false';
-    const html = buildReceiptHTML(registration, autoPrint, { includeHeaderFooter });
+    const labSettings = await Settings.findOne().select("containerAliases").lean();
+    const html = buildReceiptHTML(registration, autoPrint, {
+      includeHeaderFooter,
+      containerAliases: labSettings?.containerAliases || {},
+    });
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");

@@ -1,14 +1,53 @@
 const Settings = require("../models/Settings");
+const { cleanContainerAliasesMap } = require("../utils/containerAlias");
 
-// @desc    Get lab settings (including UPI QR Code)
+// @desc    Get lab settings (including UPI QR Code & Container Aliases)
 // @route   GET /api/admin/settings
 exports.getSettings = async (req, res) => {
     try {
         let settings = await Settings.findOne();
         if (!settings) {
-            settings = await Settings.create({ upiQrCode: "", upiId: "" });
+            settings = await Settings.create({ upiQrCode: "", upiId: "", containerAliases: {} });
         }
         res.status(200).json({ success: true, data: settings });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// @desc    Update global container display aliases/nicknames
+// @route   PUT /api/admin/settings/container-aliases
+exports.updateContainerAliases = async (req, res) => {
+    try {
+        const rawAliases = req.body?.containerAliases ?? req.body?.aliases;
+        if (!rawAliases || typeof rawAliases !== "object" || Array.isArray(rawAliases)) {
+            return res.status(400).json({
+                success: false,
+                message: "containerAliases object map is required",
+            });
+        }
+
+        const cleanedAliases = cleanContainerAliasesMap(rawAliases);
+
+        let settings = await Settings.findOne();
+        if (!settings) {
+            settings = new Settings({ upiQrCode: "", upiId: "", containerAliases: cleanedAliases });
+        } else {
+            settings.containerAliases = cleanedAliases;
+            settings.markModified("containerAliases");
+        }
+
+        if (req.user && req.user.id) {
+            settings.updatedBy = req.user.id;
+        }
+
+        await settings.save();
+
+        res.status(200).json({
+            success: true,
+            message: "Container display nicknames saved successfully",
+            data: settings.containerAliases || {},
+        });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }

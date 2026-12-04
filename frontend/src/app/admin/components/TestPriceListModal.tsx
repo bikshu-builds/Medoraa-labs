@@ -16,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { resolveContainerDisplay, hasContainerAlias } from "@/lib/containerAlias";
 
 interface TestPriceListModalProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ interface TestPriceListModalProps {
   onRefresh?: () => void;
   onSelectTest?: (testId: string) => void;
   selectedTestIds?: string[];
+  containerAliases?: Record<string, string>;
 }
 
 const formatPrice = (price: any): number => {
@@ -53,6 +55,7 @@ export default function TestPriceListModal({
   onRefresh,
   onSelectTest,
   selectedTestIds = [],
+  containerAliases = {},
 }: TestPriceListModalProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
@@ -94,6 +97,7 @@ export default function TestPriceListModal({
         const organ = (s.organ || "").toLowerCase();
         const method = (s.method || "").toLowerCase();
         const container = (s.container || "").toLowerCase();
+        const containerDisplay = resolveContainerDisplay(s.container, containerAliases).toLowerCase();
         const specimen = (s.sampleUsedForTest || "").toLowerCase();
         return (
           name.includes(q) ||
@@ -101,6 +105,7 @@ export default function TestPriceListModal({
           organ.includes(q) ||
           method.includes(q) ||
           container.includes(q) ||
+          containerDisplay.includes(q) ||
           specimen.includes(q)
         );
       });
@@ -382,8 +387,13 @@ export default function TestPriceListModal({
                         {/* Container & Specimen */}
                         <td className="py-3 px-4 align-middle">
                           <div className="space-y-0.5">
-                            <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                              {sample.container && sample.container !== "-" ? sample.container : "Standard Vial"}
+                            <div
+                              className="text-[11px] font-bold text-slate-700 dark:text-slate-200"
+                              title={hasContainerAlias(sample.container, containerAliases) ? `Backend: ${sample.container}` : undefined}
+                            >
+                              {sample.container && sample.container !== "-"
+                                ? resolveContainerDisplay(sample.container, containerAliases)
+                                : "Standard Vial"}
                             </div>
                             <div className="text-[10px] text-slate-400">
                               Specimen: {sample.sampleUsedForTest && sample.sampleUsedForTest !== "-" ? sample.sampleUsedForTest : "Blood / Serum"}

@@ -11,6 +11,10 @@ const settingsSchema = new mongoose.Schema(
             trim: true,
             default: "",
         },
+        containerAliases: {
+            type: mongoose.Schema.Types.Mixed,
+            default: {},
+        },
         updatedBy: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Admin",

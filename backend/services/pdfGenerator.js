@@ -1,5 +1,6 @@
 const puppeteer = require("puppeteer");
 const { attachDuplexBackside, attachLetterheadAndDuplex } = require("./pdfDuplexMerger");
+const { resolveContainerDisplay } = require("../utils/containerAlias");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -437,7 +438,7 @@ const PATIENT_INFO_TABLE_CSS = `
             }
 `;
 
-function extractPatientMeta(record, fallbackDate) {
+function extractPatientMeta(record, fallbackDate, containerAliases = {}) {
     const todayFormatted = (fallbackDate || new Date().toLocaleDateString("en-GB")).replace(/\//g, "-");
 
     let sampleTypeText = "";
@@ -460,9 +461,13 @@ function extractPatientMeta(record, fallbackDate) {
         }
         const sampleTypes = Array.from(new Set(
             allCandidateTests
-                .map(t => (typeof t === "object" && t !== null)
-                    ? (t.container && t.container !== "-" ? t.container : (t.sampleUsedForTest && t.sampleUsedForTest !== "-" ? t.sampleUsedForTest : ""))
-                    : "")
+                .map(t => {
+                    if (typeof t !== "object" || t === null) return "";
+                    if (t.container && t.container !== "-") {
+                        return resolveContainerDisplay(t.container, containerAliases);
+                    }
+                    return (t.sampleUsedForTest && t.sampleUsedForTest !== "-") ? t.sampleUsedForTest : "";
+                })
                 .filter(Boolean)
         ));
         if (sampleTypes.length > 0) {
@@ -524,7 +529,7 @@ function renderPatientInfoTable(record, meta, regNoOverride = null) {
                                         <td style="width: 30%;"><span class="patient-info-label">Gender:</span> <span class="patient-info-value">${meta.patientGender}</span></td>
                                     </tr>
                                     <tr>
-                                        <td><span class="patient-info-label">Referred By Dr.:</span> <span class="patient-info-value">${cleanDoctorName(record.referredBy)}</span></td>
+                                        <td><span class="patient-info-label">Referred By:</span> <span class="patient-info-value">${cleanDoctorName(record.referredBy)}</span></td>
                                         <td><span class="patient-info-label">Sample Date:</span> <span class="patient-info-value" style="white-space: nowrap;">${meta.sampleDateText}</span></td>
                                         <td><span class="patient-info-label">Report Date:</span> <span class="patient-info-value" style="white-space: nowrap;">${meta.reportDateText}</span></td>
                                     </tr>
@@ -699,7 +704,7 @@ function buildPathologyReportHTML(record, options = {}) {
         sampleDrawnByText,
         sampleDateText,
         reportDateText,
-    } = extractPatientMeta(record, todayDate);
+    } = extractPatientMeta(record, todayDate, options.containerAliases || {});
     const pathologistName = record.authorizedBy || "Dr.Ravi Kumar Manyam";
 
     if (timing) {
@@ -1625,8 +1630,8 @@ function chunkItems(arr, size) {
     return chunks;
 }
 
-function renderReceiptPatientCard(record, regNo, dateStr, timeStr) {
-    const meta = extractPatientMeta(record, dateStr);
+function renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases = {}) {
+    const meta = extractPatientMeta(record, dateStr, containerAliases);
     return renderPatientInfoTable(record, meta, regNo);
 }
 
@@ -1692,6 +1697,7 @@ function renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paid
 function buildReceiptHTML(record, autoPrint = false, options = {}) {
     const includeHeaderFooter = options.includeHeaderFooter !== false;
     const includeWatermark = options.watermark !== false;
+    const containerAliases = options.containerAliases || {};
     const { headerBase64, footerBase64, logoBase64 } = getLetterheadAssets();
     const regNo = record.registrationNumber || record._id;
     const dateStr = record.registrationDate || new Date().toLocaleDateString("en-GB");
@@ -1764,7 +1770,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             const isLastTestChunk = chunkIdx === standaloneChunks.length - 1;
             const contentHTML = `
                 <div>
-                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr)}
+                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases)}
                     <div class="section-title">
                         Prescribed Individual Investigations &amp; Charges
                     </div>
@@ -1807,7 +1813,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             const isLastProfilePage = pChunkIdx === profileChunks.length - 1;
             const contentHTML = `
                 <div>
-                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr)}
+                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases)}
                     <div class="section-title">
                         Prescribed Health Packages &amp; Profiles
                     </div>
@@ -1861,7 +1867,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             const isLastProfilePage = pChunkIdx === profileChunks.length - 1;
             const contentHTML = `
                 <div>
-                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr)}
+                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases)}
                     <div class="section-title">
                         Prescribed Health Packages &amp; Profiles
                     </div>
@@ -1916,7 +1922,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             const isLastPage = chunkIdx === chunks.length - 1;
             const contentHTML = `
                 <div>
-                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr)}
+                    ${renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases)}
                     <div class="section-title">
                         Prescribed Investigations &amp; Charges
                     </div>

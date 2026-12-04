@@ -23,10 +23,12 @@ import {
     Filter,
     ArrowUpDown,
     ArrowUp,
-    ArrowDown
+    ArrowDown,
+    Tag
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import ManageInputFieldsModal from "@/app/admin/components/ManageInputFieldsModal";
+import { normalizeContainerKey, resolveContainerDisplay, hasContainerAlias } from "@/lib/containerAlias";
 
 interface DoctorPricingItem {
     doctorId: string;
@@ -90,6 +92,13 @@ export default function SamplesDirectoryPage() {
     const [selectedUnits, setSelectedUnits] = useState<string>("ALL");
     const [snoSortOrder, setSnoSortOrder] = useState<"DEFAULT" | "ASC" | "DESC">("DEFAULT");
     const [selectedPricingStatus, setSelectedPricingStatus] = useState<"ALL" | "WITH_DOCTOR_RATES" | "STANDARD_ONLY">("ALL");
+
+    // Global Container Display Nicknames (aliases) state
+    const [containerAliases, setContainerAliases] = useState<Record<string, string>>({});
+    const [isContainerAliasModalOpen, setIsContainerAliasModalOpen] = useState(false);
+    const [aliasDraft, setAliasDraft] = useState<Record<string, string>>({});
+    const [aliasSearch, setAliasSearch] = useState("");
+    const [savingAliases, setSavingAliases] = useState(false);
 
     // Doctor Column Accordion: exclusively one doctor column open at a time (or null if all closed)
     const [selectedDoctorColumnId, setSelectedDoctorColumnId] = useState<string | null>(null);
@@ -202,9 +211,59 @@ export default function SamplesDirectoryPage() {
         }
     };
 
+    const loadContainerAliases = async () => {
+        try {
+            const token = localStorage.getItem("adminToken");
+            const res = await fetch(getApiUrl("/api/admin/settings"), {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (data.success && data.data?.containerAliases && typeof data.data.containerAliases === "object") {
+                setContainerAliases(data.data.containerAliases);
+            }
+        } catch (err) {
+            console.error("Error loading container aliases:", err);
+        }
+    };
+
+    const handleOpenContainerAliasModal = () => {
+        setAliasDraft({ ...containerAliases });
+        setAliasSearch("");
+        setIsContainerAliasModalOpen(true);
+    };
+
+    const handleSaveContainerAliases = async () => {
+        setSavingAliases(true);
+        try {
+            const token = localStorage.getItem("adminToken");
+            const res = await fetch(getApiUrl("/api/admin/settings/container-aliases"), {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({ containerAliases: aliasDraft })
+            });
+            const data = await res.json();
+            if (data.success) {
+                setContainerAliases(data.data || {});
+                setIsContainerAliasModalOpen(false);
+                showToast("success", "Container display nicknames saved successfully!");
+            } else {
+                showToast("error", data.message || "Failed to save container nicknames");
+            }
+        } catch (err) {
+            console.error("Error saving container aliases:", err);
+            showToast("error", "Error saving container nicknames");
+        } finally {
+            setSavingAliases(false);
+        }
+    };
+
     useEffect(() => {
         loadSamples();
         loadDoctors();
+        loadContainerAliases();
         
         // Fetch user role
         const storedUser = localStorage.getItem("adminUser");
@@ -686,6 +745,23 @@ export default function SamplesDirectoryPage() {
         return Array.from(set).sort((a, b) => a.localeCompare(b));
     }, [samples]);
 
+    const containerCountsList = useMemo(() => {
+        const map = new Map<string, { normKey: string; rawLabel: string; count: number }>();
+        samples.forEach(s => {
+            const raw = (s.container || "").trim();
+            if (!raw || raw === "-" || raw.toLowerCase() === "none") return;
+            const normKey = normalizeContainerKey(raw);
+            if (!normKey) return;
+            const existing = map.get(normKey);
+            if (existing) {
+                existing.count += 1;
+            } else {
+                map.set(normKey, { normKey, rawLabel: raw, count: 1 });
+            }
+        });
+        return Array.from(map.values()).sort((a, b) => a.rawLabel.localeCompare(b.rawLabel));
+    }, [samples]);
+
     const unitsList = useMemo(() => {
         const set = new Set<string>();
         samples.forEach(s => {
@@ -715,6 +791,7 @@ export default function SamplesDirectoryPage() {
                 (sample.category || "").toLowerCase().includes(q) ||
                 (sample.method || "").toLowerCase().includes(q) ||
                 (sample.container || "").toLowerCase().includes(q) ||
+                resolveContainerDisplay(sample.container, containerAliases).toLowerCase().includes(q) ||
                 (sample.sampleUsedForTest || "").toLowerCase().includes(q) ||
                 (sample.units || "").toLowerCase().includes(q) ||
                 (sample.slno || "").toLowerCase().includes(q)
@@ -761,7 +838,7 @@ export default function SamplesDirectoryPage() {
             const cmp = aVal.localeCompare(bVal, undefined, { numeric: true, sensitivity: "base" });
             return snoSortOrder === "ASC" ? cmp : -cmp;
         });
-    }, [samples, searchQuery, selectedCategory, selectedOrgan, selectedContainer, selectedUnits, selectedPricingStatus, snoSortOrder]);
+    }, [samples, searchQuery, selectedCategory, selectedOrgan, selectedContainer, selectedUnits, selectedPricingStatus, snoSortOrder, containerAliases]);
 
     const hasActiveFilters = searchQuery.trim() !== "" ||
         selectedCategory !== "ALL" ||
@@ -1152,6 +1229,20 @@ export default function SamplesDirectoryPage() {
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={handleOpenContainerAliasModal}
+                        className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm"
+                        title="Assign short display nicknames for long container names across reports, receipts, and UI without modifying backend values"
+                    >
+                        <Tag className="w-3.5 h-3.5" />
+                        Container Nicknames
+                        {Object.keys(containerAliases).length > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
+                                {Object.keys(containerAliases).length}
+                            </span>
+                        )}
+                    </button>
                     {userRole === "admin" && (
                         <>
                             <button
@@ -1291,9 +1382,15 @@ export default function SamplesDirectoryPage() {
                                     )}
                                 >
                                     <option value="ALL">Container: All</option>
-                                    {containersList.map(cnt => (
-                                        <option key={cnt} value={cnt}>Container: {cnt}</option>
-                                    ))}
+                                    {containersList.map(cnt => {
+                                        const displayCnt = resolveContainerDisplay(cnt, containerAliases);
+                                        const isAliased = hasContainerAlias(cnt, containerAliases);
+                                        return (
+                                            <option key={cnt} value={cnt}>
+                                                Container: {isAliased ? `${displayCnt} (${cnt})` : cnt}
+                                            </option>
+                                        );
+                                    })}
                                 </select>
                                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                             </div>
@@ -1532,7 +1629,20 @@ export default function SamplesDirectoryPage() {
                                             </span>
                                         </td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.method}</td>
-                                        <td className="py-3.5 px-4 text-xs font-semibold text-slate-650 dark:text-slate-400">{sample.container}</td>
+                                        <td className="py-3.5 px-4 text-xs font-semibold text-slate-650 dark:text-slate-400">
+                                            {hasContainerAlias(sample.container, containerAliases) ? (
+                                                <div className="flex flex-col gap-0.5" title={`Stored in backend as: ${sample.container}`}>
+                                                    <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                                                        {resolveContainerDisplay(sample.container, containerAliases)}
+                                                    </span>
+                                                    <span className="text-[10px] text-slate-400 font-medium truncate max-w-[160px]">
+                                                        {sample.container}
+                                                    </span>
+                                                </div>
+                                            ) : (
+                                                sample.container
+                                            )}
+                                        </td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.sampleUsedForTest}</td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.reportTime}</td>
                                         <td className="py-3.5 px-4 text-xs font-bold text-blue-600 dark:text-blue-400">{sample.units || "-"}</td>
@@ -1893,6 +2003,160 @@ export default function SamplesDirectoryPage() {
                 isOpen={isManageInputsOpen}
                 onClose={() => setIsManageInputsOpen(false)}
             />
+
+            {/* Global Container Display Nicknames Modal */}
+            {isContainerAliasModalOpen && (
+                <div className="fixed inset-0 z-[220] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-3xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+                        {/* Header */}
+                        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                                <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
+                                    <Tag className="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wide">
+                                        Container Display Nicknames
+                                    </h3>
+                                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                                        Condense long container names for Reports, Receipts &amp; UI while keeping backend container values untouched.
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsContainerAliasModalOpen(false)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        {/* Search Bar */}
+                        <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3">
+                            <div className="relative flex-1">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                    type="text"
+                                    value={aliasSearch}
+                                    onChange={(e) => setAliasSearch(e.target.value)}
+                                    placeholder="Search container names or nicknames..."
+                                    className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500"
+                                />
+                            </div>
+                            <span className="text-[11px] font-bold text-slate-500 shrink-0">
+                                {containerCountsList.length} Unique Container{containerCountsList.length !== 1 ? "s" : ""}
+                            </span>
+                        </div>
+
+                        {/* Container List */}
+                        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                            {containerCountsList.length === 0 ? (
+                                <div className="p-8 text-center text-xs font-bold text-slate-400">
+                                    No container names configured on samples yet.
+                                </div>
+                            ) : (
+                                <table className="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                            <th className="py-2.5 px-3">Stored Backend Container</th>
+                                            <th className="py-2.5 px-3 text-center w-20">Tests</th>
+                                            <th className="py-2.5 px-3 w-72">Display Nickname (Reports &amp; UI)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                        {containerCountsList
+                                            .filter((c) => {
+                                                const q = aliasSearch.trim().toLowerCase();
+                                                if (!q) return true;
+                                                const draftVal = (aliasDraft[c.normKey] || "").toLowerCase();
+                                                return c.rawLabel.toLowerCase().includes(q) || draftVal.includes(q);
+                                            })
+                                            .map((item) => {
+                                                const currentNick = aliasDraft[item.normKey] || "";
+                                                return (
+                                                    <tr key={item.normKey} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                                                        <td className="py-3 px-3">
+                                                            <span className="inline-block px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200/70 dark:border-slate-700">
+                                                                {item.rawLabel}
+                                                            </span>
+                                                        </td>
+                                                        <td className="py-3 px-3 text-center">
+                                                            <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[10px] font-black">
+                                                                {item.count}
+                                                            </span>
+                                                        </td>
+                                                        <td className="py-3 px-3">
+                                                            <div className="flex items-center gap-1.5">
+                                                                <input
+                                                                    type="text"
+                                                                    value={currentNick}
+                                                                    onChange={(e) =>
+                                                                        setAliasDraft((prev) => ({
+                                                                            ...prev,
+                                                                            [item.normKey]: e.target.value,
+                                                                        }))
+                                                                    }
+                                                                    placeholder={item.rawLabel}
+                                                                    className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-indigo-700 dark:text-indigo-300 outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400 placeholder:font-normal"
+                                                                />
+                                                                {currentNick.trim() !== "" && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            setAliasDraft((prev) => {
+                                                                                const next = { ...prev };
+                                                                                delete next[item.normKey];
+                                                                                return next;
+                                                                            })
+                                                                        }
+                                                                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer shrink-0"
+                                                                        title="Reset to original backend container name"
+                                                                    >
+                                                                        <X className="w-3.5 h-3.5" />
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                    </tbody>
+                                </table>
+                            )}
+                        </div>
+
+                        {/* Footer */}
+                        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                Leave blank to display the original stored container name.
+                            </span>
+                            <div className="flex items-center gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsContainerAliasModalOpen(false)}
+                                    className="px-4 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl font-bold text-xs transition-all cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleSaveContainerAliases}
+                                    disabled={savingAliases}
+                                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
+                                >
+                                    {savingAliases ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                    )}
+                                    Save Nicknames
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
