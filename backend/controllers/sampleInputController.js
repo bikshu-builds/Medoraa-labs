@@ -84,6 +84,7 @@ exports.getSampleInputConfig = async (req, res) => {
           sampleName: sample.testName,
           organ: sample.organ || "-",
           category: sample.category || "-",
+          reportNote: sample.reportNote || "",
           inputCount: 1,
           parameters: [
             {
@@ -109,6 +110,7 @@ exports.getSampleInputConfig = async (req, res) => {
         sampleName: sample.testName,
         organ: sample.organ || "-",
         category: sample.category || "-",
+        reportNote: sample.reportNote || "",
       },
       isDefault: false,
     });
@@ -239,6 +241,12 @@ exports.saveSampleInputConfig = async (req, res) => {
         setDefaultsOnInsert: true,
       }
     );
+
+    if (req.body.reportNote !== undefined) {
+      await Sample.findByIdAndUpdate(sampleId, {
+        reportNote: String(req.body.reportNote || "").trim(),
+      });
+    }
 
     res.status(200).json({
       success: true,

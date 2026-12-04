@@ -35,6 +35,7 @@ exports.addSample = async (req, res) => {
             reportTime,
             units,
             referenceRange,
+            reportNote,
             labPrice,
             patientPrice
         } = req.body;
@@ -54,6 +55,7 @@ exports.addSample = async (req, res) => {
             reportTime: cleanValue(reportTime),
             units: cleanValue(units),
             referenceRange: cleanValue(referenceRange),
+            reportNote: reportNote ? String(reportNote).trim() : "",
             labPrice: cleanValue(labPrice),
             patientPrice: cleanValue(patientPrice),
             doctorPricing: Array.isArray(req.body.doctorPricing) ? req.body.doctorPricing.map(dp => ({
@@ -85,6 +87,7 @@ exports.updateSample = async (req, res) => {
             reportTime,
             units,
             referenceRange,
+            reportNote,
             labPrice,
             patientPrice
         } = req.body;
@@ -104,6 +107,7 @@ exports.updateSample = async (req, res) => {
         if (reportTime !== undefined) updateData.reportTime = cleanValue(reportTime);
         if (units !== undefined) updateData.units = cleanValue(units);
         if (referenceRange !== undefined) updateData.referenceRange = cleanValue(referenceRange);
+        if (reportNote !== undefined) updateData.reportNote = String(reportNote || "").trim();
         if (labPrice !== undefined) updateData.labPrice = cleanValue(labPrice);
         if (patientPrice !== undefined) updateData.patientPrice = cleanValue(patientPrice);
         if (req.body.doctorPricing !== undefined && Array.isArray(req.body.doctorPricing)) {
@@ -236,6 +240,7 @@ exports.importSamples = async (req, res) => {
                 reportTime: cleanValue(item["Report Time"] || item.reportTime || item["reportTime"] || item["ReportTime"]),
                 units: cleanValue(item["Units"] || item["Unit"] || item.units || item.unit),
                 referenceRange: cleanValue(item["Reference Range"] || item.referenceRange || item["referenceRange"] || item["ReferenceRange"]),
+                reportNote: item["Report Note"] || item.reportNote ? String(item["Report Note"] || item.reportNote).trim() : "",
                 labPrice: cleanValue(item["Lab Price"] || item.labPrice || item["labPrice"] || item["LabPrice"]),
                 patientPrice: cleanValue(item["Patient Price"] || item.patientPrice || item["patientPrice"] || item["PatientPrice"]),
                 createdBy: req.user.id

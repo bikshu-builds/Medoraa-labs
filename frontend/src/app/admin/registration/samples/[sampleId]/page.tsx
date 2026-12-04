@@ -21,6 +21,7 @@ import {
   Info,
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
+import ReportNotePointsEditor from "@/app/admin/components/ReportNotePointsEditor";
 
 interface ParameterRow {
   key: string;
@@ -77,6 +78,7 @@ export default function SampleInputConfigPage() {
 
   // Input Fields State
   const [inputCount, setInputCount] = useState<number>(1);
+  const [reportNote, setReportNote] = useState<string>("");
   const [parameters, setParameters] = useState<ParameterRow[]>([
     { key: "result", name: "Result", unit: "-", referenceRange: "-", referenceRanges: ["-"], subCategory: "", displayOrder: 1, isKeyCustomized: false },
   ]);
@@ -123,6 +125,7 @@ export default function SampleInputConfigPage() {
         setSampleName(dataInputs.data.sampleName || "Laboratory Test");
         setOrgan(dataInputs.data.organ || "-");
         setCategory(dataInputs.data.category || "-");
+        setReportNote(dataInputs.data.reportNote || "");
 
         const rawParams = dataInputs.data.parameters || [];
         if (rawParams.length > 0) {
@@ -580,6 +583,11 @@ export default function SampleInputConfigPage() {
         },
         body: JSON.stringify({
           inputCount: parameters.length,
+          reportNote: reportNote
+            .split(/\r\n|\r|\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .join("\n"),
           parameters: parameters.map((p, idx) => {
             const rawRanges = Array.isArray(p.referenceRanges) && p.referenceRanges.length > 0
               ? p.referenceRanges.map((r) => r.trim()).filter(Boolean)
@@ -1387,11 +1395,10 @@ export default function SampleInputConfigPage() {
                   {previewItems.map((item, idx) => (
                     <div
                       key={`${item.kind}-${idx}`}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${
-                        item.kind === "Calc"
-                          ? "bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200"
-                          : "bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
-                      }`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border ${item.kind === "Calc"
+                        ? "bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200"
+                        : "bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                        }`}
                     >
                       <span className="px-1.5 py-0.5 rounded-md bg-white/90 dark:bg-slate-900 text-[10px] font-black text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700">
                         {item.order !== null ? `#${item.order}` : "Auto"}
@@ -1579,6 +1586,14 @@ export default function SampleInputConfigPage() {
               )}
             </div>
           )}
+
+          {/* Test Report Clinical Note / Interpretation */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-2">
+            <ReportNotePointsEditor
+              value={reportNote}
+              onChange={setReportNote}
+            />
+          </div>
 
           {/* Unified Save Changes Action Bar at Bottom */}
           <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">

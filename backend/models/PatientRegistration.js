@@ -200,6 +200,7 @@ const patientRegistrationSchema = new mongoose.Schema(
         organ: { type: String, trim: true, default: "-" },
         category: { type: String, trim: true, default: "-" },
         method: { type: String, trim: true, default: "-" },
+        reportNote: { type: String, trim: true, default: "" },
         flag: {
           type: String,
           enum: ["Normal", "Abnormal", "Critical", ""],

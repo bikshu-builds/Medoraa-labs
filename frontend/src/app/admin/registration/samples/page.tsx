@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import ManageInputFieldsModal from "@/app/admin/components/ManageInputFieldsModal";
+import ReportNotePointsEditor from "@/app/admin/components/ReportNotePointsEditor";
 import { normalizeContainerKey, resolveContainerDisplay, hasContainerAlias } from "@/lib/containerAlias";
 
 interface DoctorPricingItem {
@@ -55,6 +56,7 @@ interface SampleItem {
     reportTime: string;
     units: string;
     referenceRange: string;
+    reportNote?: string;
     labPrice: string;
     patientPrice: string;
     doctorPricing?: DoctorPricingItem[];
@@ -114,6 +116,7 @@ export default function SamplesDirectoryPage() {
     const [reportTime, setReportTime] = useState("");
     const [units, setUnits] = useState("");
     const [referenceRange, setReferenceRange] = useState("");
+    const [reportNote, setReportNote] = useState("");
     const [labPrice, setLabPrice] = useState("");
     const [patientPrice, setPatientPrice] = useState("");
 
@@ -290,6 +293,7 @@ export default function SamplesDirectoryPage() {
         setReportTime("");
         setUnits("");
         setReferenceRange("");
+        setReportNote("");
         setLabPrice("");
         setPatientPrice("");
         setDoctorPricingForm({});
@@ -313,6 +317,7 @@ export default function SamplesDirectoryPage() {
         setReportTime(sample.reportTime || "");
         setUnits(sample.units || "");
         setReferenceRange(sample.referenceRange || "");
+        setReportNote(sample.reportNote || "");
         setLabPrice(sample.labPrice || "");
         setPatientPrice(sample.patientPrice || "");
         const initDocPricing: { [doctorId: string]: { labPrice: string; patientPrice: string } } = {};
@@ -409,6 +414,11 @@ export default function SamplesDirectoryPage() {
                     reportTime,
                     units,
                     referenceRange,
+                    reportNote: reportNote
+                        .split(/\r\n|\r|\n/)
+                        .map((l) => l.trim())
+                        .filter(Boolean)
+                        .join("\n"),
                     labPrice,
                     patientPrice,
                     doctorPricing: doctors.map((d) => ({
@@ -1621,7 +1631,19 @@ export default function SamplesDirectoryPage() {
                                 filteredSamples.map((sample) => (
                                     <tr key={sample._id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors">
                                         <td className="py-3.5 px-4 text-xs font-bold text-slate-700 dark:text-slate-350">{sample.slno}</td>
-                                        <td className="py-3.5 px-4 text-xs font-black text-slate-900 dark:text-white">{sample.testName}</td>
+                                        <td className="py-3.5 px-4 text-xs font-black text-slate-900 dark:text-white">
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span>{sample.testName}</span>
+                                                {sample.reportNote && sample.reportNote.trim() !== "" && (
+                                                    <span
+                                                        className="px-1.5 py-0.5 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 rounded text-[9px] font-extrabold uppercase"
+                                                        title="Has report clinical note"
+                                                    >
+                                                        Note
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.organ}</td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-650 dark:text-slate-400">
                                             <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200/50 dark:border-slate-700 text-slate-600 dark:text-slate-400 rounded-md text-[10px] font-extrabold uppercase">
@@ -1904,6 +1926,11 @@ export default function SamplesDirectoryPage() {
                                         />
                                     </div>
                                 </div>
+
+                                <ReportNotePointsEditor
+                                    value={reportNote}
+                                    onChange={setReportNote}
+                                />
 
                                 {doctors.length > 0 && (
                                     <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">

@@ -52,6 +52,11 @@ const sampleSchema = new mongoose.Schema(
       default: "-",
       trim: true,
     },
+    reportNote: {
+      type: String,
+      default: "",
+      trim: true,
+    },
     labPrice: {
       type: String,
       default: "-",

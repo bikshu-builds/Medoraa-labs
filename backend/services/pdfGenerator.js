@@ -175,6 +175,94 @@ function estimateResultRowPx(labelText, refRangeText, refRangesArr) {
     return 10 + lines * 14.5;
 }
 
+function escapeHtmlForNote(str) {
+    return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function formatReportNoteHtml(noteText) {
+    if (!noteText) return "";
+    return String(noteText)
+        .trim()
+        .split(/\r\n|\r|\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+            if (/^=>\s*/.test(line)) {
+                return `<div class="note-point-line">&rArr; ${escapeHtmlForNote(line.replace(/^=>\s*/, ""))}</div>`;
+            }
+            if (/^(?:\u21D2|•|\*|- |\d+[.)]\s)/.test(line)) {
+                return `<div class="note-point-line">${escapeHtmlForNote(line)}</div>`;
+            }
+            return `<div class="note-point-line">&rArr; ${escapeHtmlForNote(line)}</div>`;
+        })
+        .join("");
+}
+
+function estimateReportNotePx(noteText) {
+    const trimmed = noteText ? String(noteText).trim() : "";
+    if (!trimmed) return 0;
+    const rawLines = trimmed
+        .split(/\r\n|\r|\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    if (rawLines.length === 0) return 0;
+    const totalLines = rawLines.reduce(
+        (sum, line) => sum + Math.max(1, Math.ceil((line.length + 3) / 102)),
+        0
+    );
+    return 24 + totalLines * 17 + Math.max(0, rawLines.length - 1) * 3;
+}
+
+/**
+ * Splits a long per-test clinical note along line/word boundaries so each chunk fits within maxNotePx.
+ */
+function splitReportNoteIntoChunks(noteText, maxNotePx) {
+    const trimmed = noteText ? String(noteText).trim() : "";
+    if (!trimmed) return [];
+    if (estimateReportNotePx(trimmed) <= maxNotePx) return [trimmed];
+
+    const expandedLines = [];
+    trimmed.split(/\r\n|\r|\n/).forEach((rawLine) => {
+        if (estimateReportNotePx(rawLine) <= maxNotePx) {
+            expandedLines.push(rawLine);
+            return;
+        }
+        // Fallback word-wrap for single mega-paragraphs without newlines
+        const words = rawLine.split(/\s+/);
+        let cur = "";
+        words.forEach((w) => {
+            const candidate = cur ? `${cur} ${w}` : w;
+            if (cur && estimateReportNotePx(candidate) > maxNotePx) {
+                expandedLines.push(cur);
+                cur = w;
+            } else {
+                cur = candidate;
+            }
+        });
+        if (cur) expandedLines.push(cur);
+    });
+
+    const chunks = [];
+    let currentLines = [];
+    expandedLines.forEach((line) => {
+        const candidateText = [...currentLines, line].join("\n");
+        if (currentLines.length > 0 && estimateReportNotePx(candidateText) > maxNotePx) {
+            chunks.push(currentLines.join("\n"));
+            currentLines = [line];
+        } else {
+            currentLines.push(line);
+        }
+    });
+    if (currentLines.length > 0) {
+        chunks.push(currentLines.join("\n"));
+    }
+    return chunks.length > 0 ? chunks : [trimmed];
+}
+
 /**
  * Merges entered input parameters and valid calculated outputs for a multi-parameter test
  * and sorts them by their configured Report Serial Number (`displayOrder`), preserving original order for ties/unnumbered rows.
@@ -241,10 +329,16 @@ function buildOrderedReportRows(itemObj) {
 }
 
 /**
- * Estimates rendered pixel height of an item (including its subheading, table header, sub-categories, and rows).
+ * Estimates rendered pixel height of an item (including its subheading, table header, sub-categories, rows, and optional note box).
  */
 function getItemHeightPx(item, isConsecutiveSingle = false) {
     const itemObj = item.toObject ? item.toObject() : item;
+
+    if (itemObj._noteOnlyChunk) {
+        return 26 + estimateReportNotePx(itemObj.reportNote);
+    }
+
+    const notePx = estimateReportNotePx(itemObj.reportNote);
 
     if (isMultiParameterTest(itemObj)) {
         const orderedRows = buildOrderedReportRows(itemObj);
@@ -260,58 +354,89 @@ function getItemHeightPx(item, isConsecutiveSingle = false) {
             }
             px += estimateResultRowPx(row.name, row.referenceRange, row.referenceRanges);
         });
-        return px;
+        return px + notePx;
     }
 
     const rowPx = estimateResultRowPx(itemObj.testName, itemObj.referenceRange, itemObj.referenceRanges);
-    return (isConsecutiveSingle ? 0 : 28) + rowPx;
+    return (isConsecutiveSingle ? 0 : 28) + rowPx + notePx;
 }
 
 /**
- * Splits an oversized multi-parameter test across page chunks when its height exceeds maxPagePx.
+ * Splits an oversized multi-parameter test or oversized per-test clinical note across page chunks
+ * so rendered tables + note boxes never exceed maxPagePx or overlap the footer.
  */
 function splitOversizedMultiParamItem(item, maxPagePx) {
-    if (!isMultiParameterTest(item) || getItemHeightPx(item) <= maxPagePx) {
-        return [item];
-    }
-
     const itemObj = item.toObject ? item.toObject() : { ...item };
-    const orderedRows = buildOrderedReportRows(itemObj);
+    const fullNote = itemObj.reportNote ? String(itemObj.reportNote).trim() : "";
 
-    const chunks = [];
-    const headerOverhead = 38 + 28; // .test-subheading + <thead>
-    let currentRows = [];
-    let currentPx = headerOverhead;
-    let lastSub = null;
+    let rowChunks;
+    const rowsOnlyItem = { ...itemObj, reportNote: "" };
+    if (isMultiParameterTest(rowsOnlyItem) && getItemHeightPx(rowsOnlyItem) > maxPagePx) {
+        const orderedRows = buildOrderedReportRows(rowsOnlyItem);
+        const chunks = [];
+        const headerOverhead = 38 + 28; // .test-subheading + <thead>
+        let currentRows = [];
+        let currentPx = headerOverhead;
+        let lastSub = null;
 
-    orderedRows.forEach((row) => {
-        const sub = (row.subCategory || "").trim();
-        const subPx = (sub && sub !== lastSub) ? 26 : 0;
-        const rowPx = estimateResultRowPx(row.name, row.referenceRange, row.referenceRanges);
+        orderedRows.forEach((row) => {
+            const sub = (row.subCategory || "").trim();
+            const subPx = (sub && sub !== lastSub) ? 26 : 0;
+            const rowPx = estimateResultRowPx(row.name, row.referenceRange, row.referenceRanges);
 
-        if (currentRows.length > 0 && currentPx + subPx + rowPx > maxPagePx) {
+            if (currentRows.length > 0 && currentPx + subPx + rowPx > maxPagePx) {
+                chunks.push({
+                    ...rowsOnlyItem,
+                    _preOrderedRows: currentRows,
+                });
+                currentRows = [row];
+                lastSub = sub || null;
+                currentPx = headerOverhead + (sub ? 26 : 0) + rowPx;
+            } else {
+                currentRows.push(row);
+                lastSub = sub || null;
+                currentPx += subPx + rowPx;
+            }
+        });
+
+        if (currentRows.length > 0) {
             chunks.push({
-                ...itemObj,
+                ...rowsOnlyItem,
                 _preOrderedRows: currentRows,
             });
-            currentRows = [row];
-            lastSub = sub || null;
-            currentPx = headerOverhead + (sub ? 26 : 0) + rowPx;
-        } else {
-            currentRows.push(row);
-            lastSub = sub || null;
-            currentPx += subPx + rowPx;
         }
-    });
-
-    if (currentRows.length > 0) {
-        chunks.push({
-            ...itemObj,
-            _preOrderedRows: currentRows,
-        });
+        rowChunks = chunks.length > 0 ? chunks : [rowsOnlyItem];
+    } else {
+        rowChunks = [rowsOnlyItem];
     }
 
-    return chunks.length > 0 ? chunks : [item];
+    if (!fullNote) {
+        return rowChunks;
+    }
+
+    // Attach note to the final row chunk if both fit together on a single page; otherwise split note cleanly onto follow-up chunk(s)
+    const lastIdx = rowChunks.length - 1;
+    const lastChunk = rowChunks[lastIdx];
+    const lastRowsPx = getItemHeightPx(lastChunk, false);
+    const fullNotePx = estimateReportNotePx(fullNote);
+
+    if (lastRowsPx + fullNotePx <= maxPagePx) {
+        rowChunks[lastIdx] = { ...lastChunk, reportNote: fullNote };
+        return rowChunks;
+    }
+
+    const noteChunks = splitReportNoteIntoChunks(fullNote, Math.max(120, maxPagePx - 30));
+    noteChunks.forEach((notePart, nIdx) => {
+        rowChunks.push({
+            ...rowsOnlyItem,
+            _noteOnlyChunk: true,
+            _noteContIndex: nIdx,
+            _preOrderedRows: undefined,
+            reportNote: notePart,
+        });
+    });
+
+    return rowChunks;
 }
 
 /**
@@ -324,6 +449,9 @@ function splitOversizedMultiParamItem(item, maxPagePx) {
  */
 function isMultiParameterTest(item) {
     const itemObj = item.toObject ? item.toObject() : item;
+    if (itemObj._noteOnlyChunk) {
+        return false;
+    }
     if (Array.isArray(itemObj._preOrderedRows)) {
         return itemObj._preOrderedRows.length > 0;
     }
@@ -619,10 +747,19 @@ function buildPathologyReportHTML(record, options = {}) {
                 ? itemObj.method
                 : (matchedTest && matchedTest.method && matchedTest.method !== "-" ? matchedTest.method : ""));
 
+        const reportNoteStr = (itemObj.reportNote && String(itemObj.reportNote).trim() !== "")
+            ? String(itemObj.reportNote).trim()
+            : ((popTest && popTest.reportNote && String(popTest.reportNote).trim() !== "")
+                ? String(popTest.reportNote).trim()
+                : (matchedTest && matchedTest.reportNote && String(matchedTest.reportNote).trim() !== ""
+                    ? String(matchedTest.reportNote).trim()
+                    : ""));
+
         return {
             ...itemObj,
             category: categoryName.trim().toUpperCase(),
-            method: methodStr
+            method: methodStr,
+            reportNote: reportNoteStr,
         };
     });
 
@@ -638,8 +775,8 @@ function buildPathologyReportHTML(record, options = {}) {
 
     const categoryKeys = Object.keys(categoryGroups);
 
-    // Build paginated report pages using pixel height budget (prevents content/signature from overlapping 32mm footer)
-    const MAX_PAGE_CONTENT_PX = record.notes ? 460 : 490;
+    // Build paginated report pages using pixel height budget (prevents content/signature from overlapping 33mm footer)
+    const MAX_PAGE_CONTENT_PX = record.notes ? 520 : 550;
     const reportPages = [];
 
     categoryKeys.forEach((categoryName) => {
@@ -663,18 +800,34 @@ function buildPathologyReportHTML(record, options = {}) {
         const catPages = [];
 
         catItems.forEach((item) => {
-            const isMulti = isMultiParameterTest(item);
-            const itemPx = getItemHeightPx(item, !isMulti && lastWasSingle) + (currentPageItems.length > 0 && isMulti ? 10 : 0);
+            const itemObj = item.toObject ? item.toObject() : item;
+            if (itemObj._noteOnlyChunk) {
+                const noteItemPx = getItemHeightPx(itemObj, false) + (currentPageItems.length > 0 ? 6 : 0);
+                if (currentPageItems.length > 0 && (currentPx + noteItemPx > MAX_PAGE_CONTENT_PX)) {
+                    catPages.push(currentPageItems);
+                    currentPageItems = [item];
+                    currentPx = getItemHeightPx(itemObj, false);
+                } else {
+                    currentPageItems.push(item);
+                    currentPx += noteItemPx;
+                }
+                lastWasSingle = false;
+                return;
+            }
+
+            const hasNote = Boolean(itemObj.reportNote && String(itemObj.reportNote).trim() !== "");
+            const isMulti = isMultiParameterTest(itemObj);
+            const itemPx = getItemHeightPx(itemObj, !isMulti && lastWasSingle) + (currentPageItems.length > 0 && isMulti ? 10 : 0);
             if (currentPageItems.length > 0 && (currentPx + itemPx > MAX_PAGE_CONTENT_PX)) {
                 catPages.push(currentPageItems);
-                const freshPx = getItemHeightPx(item, false);
+                const freshPx = getItemHeightPx(itemObj, false);
                 currentPageItems = [item];
                 currentPx = freshPx;
-                lastWasSingle = !isMulti;
+                lastWasSingle = !isMulti && !hasNote;
             } else {
                 currentPageItems.push(item);
                 currentPx += itemPx;
-                lastWasSingle = !isMulti;
+                lastWasSingle = !isMulti && !hasNote;
             }
         });
 
@@ -917,6 +1070,33 @@ function buildPathologyReportHTML(record, options = {}) {
                 font-style: italic;
                 margin: 4px 0 14px 4px;
             }
+            .test-note-cont-heading {
+                font-size: 11px;
+                font-weight: 800;
+                color: #0f172a;
+                text-transform: uppercase;
+                margin: 4px 0 4px 2px;
+                text-align: left;
+            }
+            .test-report-note-box {
+                border: 1px solid #475569;
+                border-radius: 3px;
+                padding: 7px 10px;
+                margin: 5px 0 8px 0;
+                font-family: 'Times New Roman', Georgia, serif;
+                font-size: 12px;
+                line-height: 1.42;
+                color: #0f172a;
+                background: transparent;
+                word-wrap: break-word;
+                overflow-wrap: break-word;
+            }
+            .note-point-line {
+                margin-bottom: 3px;
+            }
+            .note-point-line:last-child {
+                margin-bottom: 0;
+            }
             .footer-note {
                 font-size: 9px;
                 color: #64748b;
@@ -1048,20 +1228,31 @@ function buildPathologyReportHTML(record, options = {}) {
                                 };
 
                                 items.forEach((item) => {
-                                    if (isMultiParameterTest(item)) {
+                                    const itemObj = item.toObject ? item.toObject() : item;
+                                    if (itemObj._noteOnlyChunk) {
                                         flushSingles(sections.length === 0);
-                                        const itemObj = item.toObject ? item.toObject() : item;
+                                        sections.push(`
+                                            <div class="test-note-cont-heading"${sections.length > 0 ? ' style="margin-top: 8px;"' : ''}>${itemObj.testName} — Note${itemObj._noteContIndex > 0 ? " (Cont.)" : ""}</div>
+                                            <div class="test-report-note-box">${formatReportNoteHtml(itemObj.reportNote)}</div>
+                                        `);
+                                    } else if (isMultiParameterTest(itemObj)) {
+                                        flushSingles(sections.length === 0);
                                         sections.push(`
                                             <div class="test-subheading"${sections.length > 0 ? ' style="margin-top: 10px;"' : ''}>${itemObj.testName}</div>
                                             <table class="results-table">
                                                 ${tableHead}
                                                 <tbody>
-                                                    ${renderTestResultItem(item, { skipMainHeading: true })}
+                                                    ${renderTestResultItem(itemObj, { skipMainHeading: true })}
                                                 </tbody>
                                             </table>
+                                            ${itemObj.reportNote ? `<div class="test-report-note-box">${formatReportNoteHtml(itemObj.reportNote)}</div>` : ""}
                                         `);
                                     } else {
-                                        pendingSingleRows.push(item);
+                                        pendingSingleRows.push(itemObj);
+                                        if (itemObj.reportNote) {
+                                            flushSingles(sections.length === 0);
+                                            sections.push(`<div class="test-report-note-box">${formatReportNoteHtml(itemObj.reportNote)}</div>`);
+                                        }
                                     }
                                 });
                                 flushSingles(sections.length === 0);
