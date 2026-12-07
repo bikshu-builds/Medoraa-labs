@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 const PatientRegistration = require("../models/PatientRegistration");
 const Counter = require("../models/Counter");
 const Sample = require("../models/Sample");
+const Doctor = require("../models/Doctor");
 const SampleInputConfig = require("../models/SampleInputConfig");
 const SampleCalculation = require("../models/SampleCalculation");
 const Settings = require("../models/Settings");
@@ -14,6 +15,40 @@ const {
 const {
   consumeInventoryForRegistration,
 } = require("../services/inventoryConsumptionService");
+
+// Helper to resolve referring doctor's degree from Doctor collection for reports
+const resolveReferredDoctorDegree = async (referredBy) => {
+  if (!referredBy || typeof referredBy !== "string") return "";
+  const trimmed = referredBy.trim();
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === "self" || lower.startsWith("self (") || lower === "walk-in" || lower === "walking") {
+    return "";
+  }
+
+  const refMatch = trimmed.match(/\(Ref:\s*([^)]+)\)/i);
+  if (refMatch && refMatch[1]) {
+    const code = refMatch[1].trim();
+    const docByCode = await Doctor.findOne({ doctorCode: code }).select("degree").lean();
+    if (docByCode && docByCode.degree) return String(docByCode.degree).trim();
+  }
+
+  const cleanName = trimmed.replace(/\s*\([^)]*\)/g, "").trim();
+  if (!cleanName) return "";
+  const escapedFull = cleanName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const withoutDr = cleanName.replace(/^dr\.?\s+/i, "").trim();
+  const escapedNoDr = withoutDr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  const docByName = await Doctor.findOne({
+    $or: [
+      { doctorName: new RegExp(`^${escapedFull}$`, "i") },
+      ...(withoutDr ? [{ doctorName: new RegExp(`^(?:dr\\.?\\s+)?${escapedNoDr}$`, "i") }] : []),
+    ],
+  })
+    .select("degree")
+    .lean();
+
+  return docByName && docByName.degree ? String(docByName.degree).trim() : "";
+};
 
 // Helper to get auto-generated system date, time, and YYYYMMDD code
 const getFormattedDateTime = () => {
@@ -39,15 +74,118 @@ const getFormattedDateTime = () => {
   return { dateStr, timeStr, dateCodeStr };
 };
 
+// Resolve custom registrationDate / registrationTime into normalized DD-MM-YYYY, hh:mm:ss AM/PM, and YYYYMMDD
+const resolveRegistrationDateTime = (customDate, customTime) => {
+  const sys = getFormattedDateTime();
+  let dateStr = sys.dateStr;
+  let timeStr = sys.timeStr;
+  let dateCodeStr = sys.dateCodeStr;
+
+  if (customDate && typeof customDate === "string") {
+    const trimmedDate = customDate.trim();
+    const isoMatch = trimmedDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const dmyMatch = trimmedDate.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+    if (isoMatch) {
+      const [, yyyy, mm, dd] = isoMatch;
+      dateStr = `${dd}-${mm}-${yyyy}`;
+      dateCodeStr = `${yyyy}${mm}${dd}`;
+    } else if (dmyMatch) {
+      const [, dd, mm, yyyy] = dmyMatch;
+      dateStr = `${dd}-${mm}-${yyyy}`;
+      dateCodeStr = `${yyyy}${mm}${dd}`;
+    }
+  }
+
+  if (customTime && typeof customTime === "string") {
+    const trimmedTime = customTime.trim();
+    const m24 = trimmedTime.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    const m12 = trimmedTime.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i);
+    if (m24) {
+      const hh24 = Number(m24[1]);
+      const mm = m24[2];
+      const ss = m24[3] || "00";
+      if (hh24 >= 0 && hh24 <= 23 && Number(mm) <= 59 && Number(ss) <= 59) {
+        const ampm = hh24 >= 12 ? "PM" : "AM";
+        const hh12 = String(hh24 % 12 || 12).padStart(2, "0");
+        timeStr = `${hh12}:${mm}:${ss} ${ampm}`;
+      }
+    } else if (m12) {
+      const hh12 = String(Number(m12[1])).padStart(2, "0");
+      const mm = m12[2];
+      const ss = m12[3] || "00";
+      const ampm = m12[4].toUpperCase();
+      if (Number(hh12) >= 1 && Number(hh12) <= 12 && Number(mm) <= 59 && Number(ss) <= 59) {
+        timeStr = `${hh12}:${mm}:${ss} ${ampm}`;
+      }
+    }
+  }
+
+  return { dateStr, timeStr, dateCodeStr };
+};
+
+const TOTAL_COUNTER_ID = "registrationTotalCount";
+
+// Format patient registration number as yymmdd-totalpatientcount (e.g., 261207-01)
+const buildFormattedRegistrationNumber = (dateCodeStr, seq) => {
+  const shortDate = String(dateCodeStr || "").slice(2, 8);
+  const paddedCount = String(seq).padStart(2, "0");
+  return `${shortDate}-${paddedCount}`;
+};
+
+const getNextTotalPatientSeq = async () => {
+  const existing = await Counter.findById(TOTAL_COUNTER_ID);
+  if (existing) {
+    return existing.seq + 1;
+  }
+  const currentTotal = await PatientRegistration.countDocuments();
+  return currentTotal + 1;
+};
+
+const allocateTotalPatientSeq = async () => {
+  const existing = await Counter.findById(TOTAL_COUNTER_ID);
+  if (!existing) {
+    const currentTotal = await PatientRegistration.countDocuments();
+    try {
+      await Counter.create({ _id: TOTAL_COUNTER_ID, seq: currentTotal });
+    } catch (err) {
+      // Ignore duplicate key race if another concurrent request initialized the counter first
+    }
+  }
+  const counter = await Counter.findByIdAndUpdate(
+    { _id: TOTAL_COUNTER_ID },
+    { $inc: { seq: 1 } },
+    { returnDocument: "after", upsert: true },
+  );
+  return counter.seq;
+};
+
+// Build download filename: report-<patientName>-<totalpatientcount>.pdf / receipt-<patientName>-<totalpatientcount>.pdf
+const buildPdfDownloadFilename = (prefix, registration, includeHeaderFooter = true) => {
+  const safeName =
+    String(registration?.patientName || "patient")
+      .trim()
+      .replace(/\s+/g, "_")
+      .replace(/[^a-zA-Z0-9_-]/g, "")
+      .replace(/^[_-]+|[_-]+$/g, "") || "patient";
+
+  const regNo = String(registration?.registrationNumber || "").trim();
+  const parts = regNo ? regNo.split("-") : [];
+  const totalCount =
+    parts.length >= 2 && parts[parts.length - 1]
+      ? parts[parts.length - 1]
+      : (regNo || String(registration?._id || "01"));
+
+  const suffix = includeHeaderFooter ? "" : "-letterhead";
+  return `${prefix}-${safeName}-${totalCount}${suffix}.pdf`;
+};
+
 // @desc    Get next predicted registration number
 // @route   GET /api/admin/registrations/next-id
 exports.getNextRegistrationNumber = async (req, res) => {
   try {
-    const { dateCodeStr } = getFormattedDateTime();
-    const counterId = `registrationCode-${dateCodeStr}`;
-    const counter = await Counter.findById(counterId);
-    const nextSeq = counter ? counter.seq + 1 : 1;
-    const nextRegistrationNumber = `REG-${dateCodeStr}-${String(nextSeq).padStart(4, "0")}`;
+    const { dateCodeStr } = resolveRegistrationDateTime(req.query?.date, null);
+    const nextSeq = await getNextTotalPatientSeq();
+    const nextRegistrationNumber = buildFormattedRegistrationNumber(dateCodeStr, nextSeq);
 
     res.status(200).json({
       success: true,
@@ -74,21 +212,19 @@ exports.addRegistration = async (req, res) => {
       referredBy,
       sampleDrawnBy,
       sampleReceived,
+      registrationDate: customRegDate,
+      registrationTime: customRegTime,
     } = req.body;
 
-    // Auto-generate Date & Time & Date Code
-    const { dateStr, timeStr, dateCodeStr } = getFormattedDateTime();
-
-    // Daily sequential counter key (e.g. registrationCode-20260701)
-    const counterId = `registrationCode-${dateCodeStr}`;
-    const counter = await Counter.findByIdAndUpdate(
-      { _id: counterId },
-      { $inc: { seq: 1 } },
-      { returnDocument: "after", upsert: true },
+    // Resolve system or customized Date & Time & Date Code
+    const { dateStr, timeStr, dateCodeStr } = resolveRegistrationDateTime(
+      customRegDate,
+      customRegTime,
     );
 
-    // Generate REG-YYYYMMDD-XXXX number
-    const registrationNumber = `REG-${dateCodeStr}-${String(counter.seq).padStart(4, "0")}`;
+    // Allocate cumulative total patient count & build yymmdd-totalpatientcount registration number
+    const totalPatientSeq = await allocateTotalPatientSeq();
+    const registrationNumber = buildFormattedRegistrationNumber(dateCodeStr, totalPatientSeq);
 
     const registration = await PatientRegistration.create({
       location,
@@ -904,24 +1040,29 @@ exports.downloadReportPDF = async (req, res) => {
 
     const autoPrint = req.query.autoprint === 'true' || req.query.print === 'true';
     const duplex = req.query.duplex === 'true';
+    const appendBackLast = isDownload && !autoPrint;
 
     // Generate PDF Buffer
-    const labSettings = await Settings.findOne().select("containerAliases").lean();
+    const [labSettings, referredDoctorDegree] = await Promise.all([
+      Settings.findOne().select("containerAliases").lean(),
+      resolveReferredDoctorDegree(registration.referredBy),
+    ]);
     const pdfBuffer = await generatePathologyPDF(registration, {
       includeHeaderFooter,
       autoPrint,
       duplex,
+      appendBackLast,
       containerAliases: labSettings?.containerAliases || {},
+      referredDoctorDegree,
       _timing: timing,
     });
 
-    const baseName = `Pathology_Report_${registration.registrationNumber || registration._id}`;
-    const filename = includeHeaderFooter ? `${baseName}.pdf` : `${baseName}_Letterhead.pdf`;
+    const filename = buildPdfDownloadFilename("report", registration, includeHeaderFooter);
 
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(
       "Content-Disposition",
-      `${isDownload ? 'attachment' : 'inline'}; filename=${filename}`,
+      `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`,
     );
     res.setHeader("Content-Length", pdfBuffer.length);
 
@@ -1138,13 +1279,12 @@ exports.downloadReceiptPDF = async (req, res) => {
       _timing: timing,
     });
 
-    const baseName = `Receipt_${registration.registrationNumber || registration._id}`;
-    const filename = includeHeaderFooter ? `${baseName}.pdf` : `${baseName}_Letterhead.pdf`;
+    const filename = buildPdfDownloadFilename("receipt", registration, includeHeaderFooter);
 
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(
       "Content-Disposition",
-      `${isDownload ? 'attachment' : 'inline'}; filename=${filename}`,
+      `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`,
     );
     res.setHeader("Content-Length", pdfBuffer.length);
 
@@ -1258,10 +1398,14 @@ exports.downloadReportHTML = async (req, res) => {
     }
 
     const includeHeaderFooter = req.query.header !== 'false' && req.query.withHeader !== 'false';
-    const labSettings = await Settings.findOne().select("containerAliases").lean();
+    const [labSettings, referredDoctorDegree] = await Promise.all([
+      Settings.findOne().select("containerAliases").lean(),
+      resolveReferredDoctorDegree(registration.referredBy),
+    ]);
     const html = buildPathologyReportHTML(registration, {
       includeHeaderFooter,
       containerAliases: labSettings?.containerAliases || {},
+      referredDoctorDegree,
     });
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -1374,8 +1518,13 @@ exports.deleteAllRegistrations = async (req, res) => {
   try {
     const result = await PatientRegistration.deleteMany({});
 
-    // Also reset registration counter so sequence starts fresh
-    await Counter.deleteMany({ _id: { $regex: /^registrationCode-/ } });
+    // Also reset registration counters so sequence starts fresh
+    await Counter.deleteMany({
+      $or: [
+        { _id: { $regex: /^registrationCode-/ } },
+        { _id: TOTAL_COUNTER_ID },
+      ],
+    });
 
     res.status(200).json({
       success: true,

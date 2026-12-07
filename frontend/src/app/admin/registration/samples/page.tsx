@@ -30,6 +30,11 @@ import * as XLSX from "xlsx";
 import ManageInputFieldsModal from "@/app/admin/components/ManageInputFieldsModal";
 import ReportNotePointsEditor from "@/app/admin/components/ReportNotePointsEditor";
 import { normalizeContainerKey, resolveContainerDisplay, hasContainerAlias } from "@/lib/containerAlias";
+import {
+    parseDoctorPricingWorkbook,
+    computeDoctorPricingUpdates,
+    DoctorPricingParseResult
+} from "@/lib/doctorPricingExcel";
 
 interface DoctorPricingItem {
     doctorId: string;
@@ -104,6 +109,15 @@ export default function SamplesDirectoryPage() {
 
     // Doctor Column Accordion: exclusively one doctor column open at a time (or null if all closed)
     const [selectedDoctorColumnId, setSelectedDoctorColumnId] = useState<string | null>(null);
+
+    // Doctor Pricing Excel Download / Upload states
+    const doctorPriceFileInputRef = useRef<HTMLInputElement>(null);
+    const [downloadingDoctorExcel, setDownloadingDoctorExcel] = useState(false);
+    const [uploadingDoctorExcel, setUploadingDoctorExcel] = useState(false);
+    const [savingDoctorExcel, setSavingDoctorExcel] = useState(false);
+    const [doctorPriceParseResult, setDoctorPriceParseResult] = useState<DoctorPricingParseResult | null>(null);
+    const [clearBlankDoctorCells, setClearBlankDoctorCells] = useState(false);
+    const [doctorPreviewSearch, setDoctorPreviewSearch] = useState("");
 
     // Form inputs state
     const [slno, setSlno] = useState("");
@@ -576,6 +590,128 @@ export default function SamplesDirectoryPage() {
         // Write to browser
         XLSX.writeFile(workbook, "samples_catalog.xlsx");
         showToast("success", "Samples catalog export initiated");
+    };
+
+    // Download dynamic Doctor Pricing Excel sheet (All tests + standard prices + one column group per active doctor)
+    const handleDownloadDoctorPricingExcel = async () => {
+        setDownloadingDoctorExcel(true);
+        try {
+            const token = localStorage.getItem("adminToken");
+            const res = await fetch(getApiUrl("/api/admin/samples/doctor-pricing/export"), {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (!res.ok) {
+                const errText = await res.text();
+                throw new Error(errText || "Failed to download doctor pricing Excel sheet");
+            }
+            const blob = await res.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "samples_doctor_pricing.xlsx";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.URL.revokeObjectURL(url);
+            loadDoctors();
+            showToast("success", "Doctor prices Excel sheet downloaded");
+        } catch (err: any) {
+            console.error("Doctor pricing export error:", err);
+            showToast("error", err?.message || "Failed to export doctor pricing Excel");
+        } finally {
+            setDownloadingDoctorExcel(false);
+        }
+    };
+
+    // Parse uploaded Doctor Prices Excel sheet and open preview modal
+    const handleDoctorPriceExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const files = e.target.files;
+        if (!files || files.length === 0) return;
+
+        const file = files[0];
+        setUploadingDoctorExcel(true);
+        try {
+            const buffer = await file.arrayBuffer();
+
+            // Fetch freshest active doctors so newly added doctors are always recognized on upload
+            let latestDoctors = doctors;
+            try {
+                const token = localStorage.getItem("adminToken");
+                const docRes = await fetch(getApiUrl("/api/admin/doctors"), {
+                    headers: { "Authorization": `Bearer ${token}` }
+                });
+                const docJson = await docRes.json();
+                if (docJson.success && Array.isArray(docJson.data)) {
+                    latestDoctors = docJson.data.filter((d: any) => d.isActive !== false);
+                    setDoctors(latestDoctors);
+                }
+            } catch (docErr) {
+                console.warn("Could not refresh doctors before Excel parse, using cached list:", docErr);
+            }
+
+            const result = parseDoctorPricingWorkbook(buffer, samples, latestDoctors);
+            setDoctorPriceParseResult(result);
+            setClearBlankDoctorCells(false);
+            setDoctorPreviewSearch("");
+        } catch (err: any) {
+            console.error("Doctor pricing Excel parse error:", err);
+            showToast("error", err?.message || "Failed to parse doctor pricing Excel file");
+        } finally {
+            setUploadingDoctorExcel(false);
+            if (doctorPriceFileInputRef.current) {
+                doctorPriceFileInputRef.current.value = "";
+            }
+        }
+    };
+
+    const computedDoctorPricingDiff = useMemo(() => {
+        if (!doctorPriceParseResult) {
+            return { updates: [], totalChangedRates: 0 };
+        }
+        return computeDoctorPricingUpdates(doctorPriceParseResult, samples, clearBlankDoctorCells);
+    }, [doctorPriceParseResult, samples, clearBlankDoctorCells]);
+
+    const handleApplyDoctorPricingExcel = async () => {
+        if (computedDoctorPricingDiff.updates.length === 0) {
+            showToast("error", "No doctor price changes detected to apply");
+            return;
+        }
+
+        setSavingDoctorExcel(true);
+        try {
+            const token = localStorage.getItem("adminToken");
+            const payload = computedDoctorPricingDiff.updates.map((u) => ({
+                sampleId: u.sampleId,
+                rates: u.ratesPayload
+            }));
+
+            const res = await fetch(getApiUrl("/api/admin/samples/doctor-pricing/bulk"), {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({ updates: payload })
+            });
+            const data = await res.json();
+            if (!data.success) {
+                showToast("error", data.message || "Failed to update doctor pricing");
+                return;
+            }
+
+            setDoctorPriceParseResult(null);
+            await loadSamples();
+            showToast(
+                "success",
+                data.message ||
+                    `Updated ${computedDoctorPricingDiff.totalChangedRates} doctor rate(s)`
+            );
+        } catch (err: any) {
+            console.error("Bulk update doctor pricing failed:", err);
+            showToast("error", err?.message || "Failed to save doctor prices");
+        } finally {
+            setSavingDoctorExcel(false);
+        }
     };
 
     // Handle Upload Excel
@@ -1226,87 +1362,139 @@ export default function SamplesDirectoryPage() {
             )}
 
             {/* Header section */}
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800/80 p-5 rounded-2xl shadow-sm">
-                <div>
-                    <h1 className="text-xl font-black text-slate-850 dark:text-white tracking-tight flex items-center gap-2">
-                        <span className="p-2 bg-blue-50 dark:bg-blue-900/20 text-blue-600 rounded-lg">
-                            <Database className="w-5 h-5" />
-                        </span>
-                        Samples &amp; Tests Directory
-                    </h1>
-                    <p className="text-slate-500 text-xs mt-1.5 font-semibold">
-                        Manage test menus, organ groupings, reference ranges, and laboratory pricing catalog.
-                    </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                    <button
-                        type="button"
-                        onClick={handleOpenContainerAliasModal}
-                        className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm"
-                        title="Assign short display nicknames for long container names across reports, receipts, and UI without modifying backend values"
-                    >
-                        <Tag className="w-3.5 h-3.5" />
-                        Container Nicknames
-                        {Object.keys(containerAliases).length > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
-                                {Object.keys(containerAliases).length}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800/80 p-5 rounded-2xl shadow-sm space-y-4">
+                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                    <div>
+                        <h1 className="text-xl font-black text-slate-850 dark:text-white tracking-tight flex items-center gap-2">
+                            <span className="p-2 bg-blue-50 dark:bg-blue-900/20 text-blue-600 rounded-lg">
+                                <Database className="w-5 h-5" />
                             </span>
+                            Samples &amp; Tests Directory
+                        </h1>
+                        <p className="text-slate-500 text-xs mt-1.5 font-semibold">
+                            Manage test menus, organ groupings, reference ranges, and laboratory pricing catalog.
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={handleOpenContainerAliasModal}
+                            className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm"
+                            title="Assign short display nicknames for long container names across reports, receipts, and UI without modifying backend values"
+                        >
+                            <Tag className="w-3.5 h-3.5" />
+                            Container Nicknames
+                            {Object.keys(containerAliases).length > 0 && (
+                                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
+                                    {Object.keys(containerAliases).length}
+                                </span>
+                            )}
+                        </button>
+                        {userRole === "admin" && (
+                            <>
+                                <button
+                                    onClick={() => setIsManageInputsOpen(true)}
+                                    className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm shadow-blue-600/20"
+                                >
+                                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                                    Manage Input Fields
+                                </button>
+                                <button
+                                    onClick={handleDownloadTemplate}
+                                    className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold rounded-xl text-xs text-slate-650 dark:text-slate-350 transition-all active:scale-95 cursor-pointer shadow-sm"
+                                >
+                                    <Download className="w-3.5 h-3.5" />
+                                    Download Template
+                                </button>
+                                <button
+                                    onClick={handleImportClick}
+                                    className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold rounded-xl text-xs text-slate-650 dark:text-slate-350 transition-all active:scale-95 cursor-pointer shadow-sm"
+                                >
+                                    <Upload className="w-3.5 h-3.5" />
+                                    Import Excel
+                                </button>
+                                <button
+                                    onClick={handleExportExcel}
+                                    className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold rounded-xl text-xs text-slate-650 dark:text-slate-350 transition-all active:scale-95 cursor-pointer shadow-sm"
+                                >
+                                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                                    Export Excel
+                                </button>
+                                <button
+                                    onClick={handleDeleteAll}
+                                    disabled={actionLoading || samples.length === 0}
+                                    className="flex items-center gap-1.5 px-3.5 py-2 border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 hover:bg-rose-100 dark:bg-rose-955/20 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-400 font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                                    title="Permanently delete all samples from catalog"
+                                >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    Delete All
+                                </button>
+                                <input 
+                                    type="file" 
+                                    ref={fileInputRef} 
+                                    onChange={handleExcelImport} 
+                                    accept=".xlsx, .xls" 
+                                    className="hidden" 
+                                />
+                                <button
+                                    onClick={handleOpenAdd}
+                                    className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 dark:bg-blue-650 hover:bg-slate-850 dark:hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-md shadow-slate-900/5"
+                                >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    Add New Sample
+                                </button>
+                            </>
                         )}
-                    </button>
-                    {userRole === "admin" && (
-                        <>
-                            <button
-                                onClick={() => setIsManageInputsOpen(true)}
-                                className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm shadow-blue-600/20"
-                            >
-                                <SlidersHorizontal className="w-3.5 h-3.5" />
-                                Manage Input Fields
-                            </button>
-                            <button
-                                onClick={handleDownloadTemplate}
-                                className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold rounded-xl text-xs text-slate-650 dark:text-slate-350 transition-all active:scale-95 cursor-pointer shadow-sm"
-                            >
+                    </div>
+                </div>
+
+                {/* Doctor Pricing Excel Sync Strip: Download on left, Upload on right */}
+                <div className="pt-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={handleDownloadDoctorPricingExcel}
+                            disabled={downloadingDoctorExcel || samples.length === 0}
+                            className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm shadow-emerald-600/20 disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="Download Excel sheet with all tests, standard Lab & Patient prices, and dynamic columns for every active doctor"
+                        >
+                            {downloadingDoctorExcel ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
                                 <Download className="w-3.5 h-3.5" />
-                                Download Template
-                            </button>
-                            <button
-                                onClick={handleImportClick}
-                                className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold rounded-xl text-xs text-slate-650 dark:text-slate-350 transition-all active:scale-95 cursor-pointer shadow-sm"
-                            >
-                                <Upload className="w-3.5 h-3.5" />
-                                Import Excel
-                            </button>
-                            <button
-                                onClick={handleExportExcel}
-                                className="flex items-center gap-1.5 px-3.5 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold rounded-xl text-xs text-slate-650 dark:text-slate-350 transition-all active:scale-95 cursor-pointer shadow-sm"
-                            >
-                                <FileSpreadsheet className="w-3.5 h-3.5" />
-                                Export Excel
-                            </button>
-                            <button
-                                onClick={handleDeleteAll}
-                                disabled={actionLoading || samples.length === 0}
-                                className="flex items-center gap-1.5 px-3.5 py-2 border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 hover:bg-rose-100 dark:bg-rose-955/20 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-400 font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                                title="Permanently delete all samples from catalog"
-                            >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Delete All
-                            </button>
-                            <input 
-                                type="file" 
-                                ref={fileInputRef} 
-                                onChange={handleExcelImport} 
-                                accept=".xlsx, .xls" 
-                                className="hidden" 
+                            )}
+                            Download Doctor Prices Excel
+                        </button>
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            Dynamic sheet: <strong className="text-slate-800 dark:text-slate-200">{samples.length}</strong> tests &amp;{" "}
+                            <strong className="text-blue-600 dark:text-blue-400">{doctors.length}</strong> doctor column{doctors.length === 1 ? "" : "s"}
+                        </span>
+                    </div>
+
+                    {userRole === "admin" && (
+                        <div className="flex items-center gap-2">
+                            <input
+                                type="file"
+                                ref={doctorPriceFileInputRef}
+                                onChange={handleDoctorPriceExcelUpload}
+                                accept=".xlsx, .xls, .csv"
+                                className="hidden"
                             />
                             <button
-                                onClick={handleOpenAdd}
-                                className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 dark:bg-blue-650 hover:bg-slate-850 dark:hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-md shadow-slate-900/5"
+                                type="button"
+                                onClick={() => doctorPriceFileInputRef.current?.click()}
+                                disabled={uploadingDoctorExcel}
+                                className="flex items-center gap-1.5 px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer shadow-sm shadow-violet-600/20 disabled:opacity-50"
+                                title="Upload Doctor Prices Excel sheet to fetch and update doctor rates across the Samples module"
                             >
-                                <Plus className="w-3.5 h-3.5" />
-                                Add New Sample
+                                {uploadingDoctorExcel ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                    <Upload className="w-3.5 h-3.5" />
+                                )}
+                                Upload Excel Doctor Prices
                             </button>
-                        </>
+                        </div>
                     )}
                 </div>
             </div>
@@ -2178,6 +2366,229 @@ export default function SamplesDirectoryPage() {
                                         <CheckCircle2 className="w-3.5 h-3.5" />
                                     )}
                                     Save Nicknames
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Doctor Pricing Excel Upload Review & Apply Modal */}
+            {doctorPriceParseResult && (
+                <div className="fixed inset-0 z-[230] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-4xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+                        {/* Header */}
+                        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                                <div className="p-2 rounded-xl bg-violet-50 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400">
+                                    <FileSpreadsheet className="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wide">
+                                        Review &amp; Apply Doctor Prices from Excel
+                                    </h3>
+                                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                                        Standard Lab &amp; Patient prices remain unchanged; only matched doctor-specific rates will update.
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setDoctorPriceParseResult(null)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        {/* Summary Metrics */}
+                        <div className="px-6 py-3.5 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70">
+                                    <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Tests Matched</div>
+                                    <div className="text-base font-black text-slate-900 dark:text-white mt-0.5">
+                                        {doctorPriceParseResult.parsedRows.length}
+                                        <span className="text-xs font-bold text-slate-400 ml-1">/ {doctorPriceParseResult.totalRowsScanned}</span>
+                                    </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-800/60">
+                                    <div className="text-[10px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400">Doctors Matched</div>
+                                    <div className="text-base font-black text-blue-700 dark:text-blue-300 mt-0.5">
+                                        {doctorPriceParseResult.detectedDoctors.length}
+                                    </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60">
+                                    <div className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Tests To Update</div>
+                                    <div className="text-base font-black text-emerald-700 dark:text-emerald-300 mt-0.5">
+                                        {computedDoctorPricingDiff.updates.length}
+                                    </div>
+                                </div>
+                                <div className="p-2.5 rounded-xl bg-violet-50/70 dark:bg-violet-950/30 border border-violet-200/70 dark:border-violet-800/60">
+                                    <div className="text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400">Doctor Rates Changed</div>
+                                    <div className="text-base font-black text-violet-700 dark:text-violet-300 mt-0.5">
+                                        {computedDoctorPricingDiff.totalChangedRates}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Warnings for unmatched columns or tests */}
+                            {(doctorPriceParseResult.unmatchedDoctorHeaders.length > 0 ||
+                                doctorPriceParseResult.unmatchedTestNames.length > 0) && (
+                                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                                    {doctorPriceParseResult.unmatchedDoctorHeaders.length > 0 && (
+                                        <div>
+                                            <strong className="font-black">Unmatched doctor column(s): </strong>
+                                            <span>{doctorPriceParseResult.unmatchedDoctorHeaders.join(", ")}</span>
+                                        </div>
+                                    )}
+                                    {doctorPriceParseResult.unmatchedTestNames.length > 0 && (
+                                        <div>
+                                            <strong className="font-black">Unmatched test(s) ({doctorPriceParseResult.unmatchedTestNames.length}): </strong>
+                                            <span>
+                                                {doctorPriceParseResult.unmatchedTestNames.slice(0, 6).join(", ")}
+                                                {doctorPriceParseResult.unmatchedTestNames.length > 6
+                                                    ? ` and ${doctorPriceParseResult.unmatchedTestNames.length - 6} more`
+                                                    : ""}
+                                            </span>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Filter + blank handling option */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                <div className="relative flex-1 max-w-sm">
+                                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                    <input
+                                        type="text"
+                                        value={doctorPreviewSearch}
+                                        onChange={(e) => setDoctorPreviewSearch(e.target.value)}
+                                        placeholder="Filter changed tests or doctor name..."
+                                        className="w-full pl-9 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-violet-500"
+                                    />
+                                </div>
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={clearBlankDoctorCells}
+                                        onChange={(e) => setClearBlankDoctorCells(e.target.checked)}
+                                        className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                                    />
+                                    Clear existing rate if Excel cell is blank
+                                </label>
+                            </div>
+                        </div>
+
+                        {/* Diff Preview List */}
+                        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+                            {computedDoctorPricingDiff.updates.length === 0 ? (
+                                <div className="p-10 text-center space-y-2">
+                                    <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
+                                    <p className="text-sm font-black text-slate-800 dark:text-slate-200">
+                                        No price changes detected
+                                    </p>
+                                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                                        All matched doctor rates in the uploaded Excel match the current catalog values.
+                                    </p>
+                                </div>
+                            ) : (
+                                <table className="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                            <th className="py-2 px-3 w-16">Sl No</th>
+                                            <th className="py-2 px-3">Test Name</th>
+                                            <th className="py-2 px-3">Doctor Rate Updates</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                        {computedDoctorPricingDiff.updates
+                                            .filter((u) => {
+                                                const q = doctorPreviewSearch.trim().toLowerCase();
+                                                if (!q) return true;
+                                                return (
+                                                    u.testName.toLowerCase().includes(q) ||
+                                                    u.slno.toLowerCase().includes(q) ||
+                                                    u.diffs.some((d) =>
+                                                        d.doctorName.toLowerCase().includes(q) ||
+                                                        (d.doctorCode || "").toLowerCase().includes(q)
+                                                    )
+                                                );
+                                            })
+                                            .map((item) => (
+                                                <tr key={item.sampleId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 align-top">
+                                                    <td className="py-3 px-3 text-xs font-bold text-slate-500">{item.slno}</td>
+                                                    <td className="py-3 px-3 text-xs font-black text-slate-900 dark:text-white">{item.testName}</td>
+                                                    <td className="py-3 px-3">
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                            {item.diffs.map((d) => (
+                                                                <span
+                                                                    key={d.doctorId}
+                                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-50 dark:bg-violet-950/40 border border-violet-200/80 dark:border-violet-800/60 text-[11px] font-bold text-slate-800 dark:text-slate-200"
+                                                                >
+                                                                    <span className="font-black text-violet-700 dark:text-violet-300">
+                                                                        {d.doctorName}
+                                                                        {d.doctorCode ? ` (${d.doctorCode})` : ""}:
+                                                                    </span>
+                                                                    <span>
+                                                                        Lab{" "}
+                                                                        <span className="text-slate-400 line-through">{d.prevLab}</span>
+                                                                        {" -> "}
+                                                                        <strong className="text-emerald-700 dark:text-emerald-400">
+                                                                            {d.nextLab === "-" ? "-" : `₹${d.nextLab}`}
+                                                                        </strong>
+                                                                    </span>
+                                                                    <span className="text-slate-300 dark:text-slate-600">|</span>
+                                                                    <span>
+                                                                        Patient{" "}
+                                                                        <span className="text-slate-400 line-through">{d.prevPatient}</span>
+                                                                        {" -> "}
+                                                                        <strong className="text-blue-700 dark:text-blue-400">
+                                                                            {d.nextPatient === "-" ? "-" : `₹${d.nextPatient}`}
+                                                                        </strong>
+                                                                    </span>
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                    </tbody>
+                                </table>
+                            )}
+                        </div>
+
+                        {/* Footer */}
+                        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                Matched doctors:{" "}
+                                {doctorPriceParseResult.detectedDoctors
+                                    .slice(0, 4)
+                                    .map((d) => d.doctorName)
+                                    .join(", ")}
+                                {doctorPriceParseResult.detectedDoctors.length > 4
+                                    ? ` +${doctorPriceParseResult.detectedDoctors.length - 4} more`
+                                    : ""}
+                            </span>
+                            <div className="flex items-center gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setDoctorPriceParseResult(null)}
+                                    className="px-4 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl font-bold text-xs transition-all cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleApplyDoctorPricingExcel}
+                                    disabled={savingDoctorExcel || computedDoctorPricingDiff.updates.length === 0}
+                                    className="px-5 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    {savingDoctorExcel ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                    )}
+                                    Apply {computedDoctorPricingDiff.totalChangedRates} Rate Update{computedDoctorPricingDiff.totalChangedRates === 1 ? "" : "s"}
                                 </button>
                             </div>
                         </div>

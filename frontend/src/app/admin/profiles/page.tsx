@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Layers,
   Plus,
@@ -19,9 +19,16 @@ import {
   FileSpreadsheet,
   CheckCircle2,
   ShieldAlert,
+  Download,
+  Upload,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getApiUrl } from "@/lib/api";
+import {
+  parseProfileDoctorPricingWorkbook,
+  computeProfilePricingUpdates,
+  ProfilePricingParseResult,
+} from "@/lib/doctorPricingExcel";
 
 interface DoctorPricingItem {
   doctorId: string | { _id: string; doctorName: string; doctorCode?: string };
@@ -71,6 +78,16 @@ export default function ProfilesManagementPage() {
 
   // Accordion for doctor columns: exactly one open at a time or null
   const [selectedDoctorColumnId, setSelectedDoctorColumnId] = useState<string | null>(null);
+
+  // Per-profile Excel Download / Upload states
+  const profileExcelInputRef = useRef<HTMLInputElement>(null);
+  const uploadTargetProfileRef = useRef<ProfileItem | null>(null);
+  const [downloadingProfileId, setDownloadingProfileId] = useState<string | null>(null);
+  const [parsingProfileExcel, setParsingProfileExcel] = useState(false);
+  const [savingProfileExcel, setSavingProfileExcel] = useState(false);
+  const [profileParseResult, setProfileParseResult] = useState<ProfilePricingParseResult | null>(null);
+  const [clearBlankProfileCells, setClearBlankProfileCells] = useState(false);
+  const [includeStdProfilePrices, setIncludeStdProfilePrices] = useState(true);
 
   // Modal form states
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -209,6 +226,155 @@ export default function ProfilesManagementPage() {
     } catch (err: any) {
       showToast("error", err.message || "Error updating doctor pricing");
       loadProfiles();
+    }
+  };
+
+  // Download individual Profile's Excel sheet (Standard prices, included tests & all active doctors)
+  const handleDownloadProfileExcel = async (profile: ProfileItem) => {
+    setDownloadingProfileId(profile._id);
+    try {
+      const token = localStorage.getItem("adminToken");
+      const res = await fetch(getApiUrl(`/api/admin/profiles/${profile._id}/doctor-pricing/export`), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || "Failed to download profile Excel sheet");
+      }
+      const blob = await res.blob();
+      const safeName = (profile.profileName || "profile")
+        .replace(/[\\/?*\[\]:]/g, " ")
+        .trim()
+        .replace(/\s+/g, "_");
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeName}_doctor_pricing.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      loadDoctors();
+      showToast("success", `Downloaded Excel sheet for ${profile.profileName}`);
+    } catch (err: any) {
+      console.error("Profile Excel download error:", err);
+      showToast("error", err?.message || "Failed to download profile Excel");
+    } finally {
+      setDownloadingProfileId(null);
+    }
+  };
+
+  // Trigger hidden file picker for an individual profile
+  const handleTriggerProfileUpload = (profile: ProfileItem) => {
+    uploadTargetProfileRef.current = profile;
+    if (profileExcelInputRef.current) {
+      profileExcelInputRef.current.click();
+    }
+  };
+
+  // Parse uploaded Excel for the target profile and open preview modal
+  const handleProfileExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    const targetProfile = uploadTargetProfileRef.current;
+    if (!files || files.length === 0 || !targetProfile) return;
+
+    const file = files[0];
+    setParsingProfileExcel(true);
+    try {
+      const buffer = await file.arrayBuffer();
+
+      // Refresh active doctors so newly created doctors are matched immediately
+      let latestDoctors = doctors;
+      try {
+        const token = localStorage.getItem("adminToken");
+        const docRes = await fetch(getApiUrl("/api/admin/doctors"), {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const docJson = await docRes.json();
+        if (docJson.success && Array.isArray(docJson.data)) {
+          latestDoctors = docJson.data.filter((d: any) => d.isActive !== false);
+          setDoctors(latestDoctors);
+        }
+      } catch (docErr) {
+        console.warn("Could not refresh doctors before Excel parse, using cached list:", docErr);
+      }
+
+      const parsed = parseProfileDoctorPricingWorkbook(buffer, targetProfile, latestDoctors);
+      setProfileParseResult(parsed);
+      setClearBlankProfileCells(false);
+      setIncludeStdProfilePrices(true);
+    } catch (err: any) {
+      console.error("Profile Excel parse error:", err);
+      showToast("error", err?.message || "Failed to parse profile Excel file");
+    } finally {
+      setParsingProfileExcel(false);
+      if (profileExcelInputRef.current) {
+        profileExcelInputRef.current.value = "";
+      }
+    }
+  };
+
+  const targetProfileForModal = useMemo(() => {
+    if (!profileParseResult) return null;
+    return profiles.find((p) => p._id === profileParseResult.profileId) || null;
+  }, [profileParseResult, profiles]);
+
+  const computedProfileDiff = useMemo(() => {
+    if (!profileParseResult || !targetProfileForModal) return null;
+    return computeProfilePricingUpdates(
+      profileParseResult,
+      targetProfileForModal,
+      clearBlankProfileCells,
+      includeStdProfilePrices
+    );
+  }, [profileParseResult, targetProfileForModal, clearBlankProfileCells, includeStdProfilePrices]);
+
+  const handleApplyProfileExcel = async () => {
+    if (!profileParseResult || !computedProfileDiff || computedProfileDiff.totalChangedCount === 0) {
+      showToast("error", "No price changes detected to apply");
+      return;
+    }
+
+    setSavingProfileExcel(true);
+    try {
+      const token = localStorage.getItem("adminToken");
+      const body: Record<string, any> = {
+        rates: computedProfileDiff.ratesPayload,
+      };
+      if (computedProfileDiff.stdChanged) {
+        body.labPrice = computedProfileDiff.nextStdLab;
+        body.patientPrice = computedProfileDiff.nextStdPatient;
+      }
+
+      const res = await fetch(
+        getApiUrl(`/api/admin/profiles/${profileParseResult.profileId}/doctor-pricing/bulk`),
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        }
+      );
+      const data = await res.json();
+      if (!data.success) {
+        showToast("error", data.message || "Failed to update profile pricing");
+        return;
+      }
+
+      if (data.data) {
+        setProfiles((prev) => prev.map((p) => (p._id === data.data._id ? data.data : p)));
+      } else {
+        await loadProfiles();
+      }
+      setProfileParseResult(null);
+      showToast("success", data.message || "Profile pricing updated from Excel");
+    } catch (err: any) {
+      console.error("Bulk update profile pricing failed:", err);
+      showToast("error", err?.message || "Failed to save profile prices");
+    } finally {
+      setSavingProfileExcel(false);
     }
   };
 
@@ -473,6 +639,13 @@ export default function ProfilesManagementPage() {
               <span>Create Profile</span>
             </button>
           )}
+          <input
+            type="file"
+            ref={profileExcelInputRef}
+            onChange={handleProfileExcelUpload}
+            accept=".xlsx, .xls, .csv"
+            className="hidden"
+          />
         </div>
       </div>
 
@@ -676,24 +849,54 @@ export default function ProfilesManagementPage() {
                       key={profile._id}
                       className="hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors"
                     >
-                      {/* Profile Name & Code */}
+                      {/* Profile Name, Code & Per-Profile Excel Actions */}
                       <td className="py-3.5 px-4 text-xs">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-black text-slate-900 dark:text-white uppercase tracking-tight">
-                              {profile.profileName}
-                            </span>
-                            {profile.code && (
-                              <span className="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 text-[9px] font-black rounded uppercase">
-                                {profile.code}
+                        <div className="space-y-2">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                                {profile.profileName}
                               </span>
+                              {profile.code && (
+                                <span className="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 text-[9px] font-black rounded uppercase">
+                                  {profile.code}
+                                </span>
+                              )}
+                            </div>
+                            {profile.description && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                                {profile.description}
+                              </p>
                             )}
                           </div>
-                          {profile.description && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
-                              {profile.description}
-                            </p>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadProfileExcel(profile)}
+                              disabled={downloadingProfileId === profile._id}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[10px] transition-all active:scale-95 cursor-pointer shadow-xs disabled:opacity-50"
+                              title={`Download Excel sheet for ${profile.profileName} (standard prices, included tests & all active doctors)`}
+                            >
+                              {downloadingProfileId === profile._id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Download className="w-3 h-3" />
+                              )}
+                              <span>Download Excel</span>
+                            </button>
+                            {userRole === "admin" && (
+                              <button
+                                type="button"
+                                onClick={() => handleTriggerProfileUpload(profile)}
+                                disabled={parsingProfileExcel}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg text-[10px] transition-all active:scale-95 cursor-pointer shadow-xs disabled:opacity-50"
+                                title={`Upload Excel sheet to update prices for ${profile.profileName}`}
+                              >
+                                <Upload className="w-3 h-3" />
+                                <span>Upload Excel</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </td>
 
@@ -1180,6 +1383,191 @@ export default function ProfilesManagementPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Individual Profile Excel Upload Review & Apply Modal */}
+      {profileParseResult && computedProfileDiff && (
+        <div className="fixed inset-0 z-[230] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-3xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+            {/* Header */}
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-violet-50 dark:bg-violet-950/60 text-violet-600 dark:text-violet-400">
+                  <FileSpreadsheet className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wide">
+                    Review Excel Price Updates: {profileParseResult.targetProfileName}
+                  </h3>
+                  <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                    Matched {profileParseResult.detectedDoctors.length} active doctor column{profileParseResult.detectedDoctors.length === 1 ? "" : "s"} from sheet
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileParseResult(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Summary & Warnings */}
+            <div className="px-6 py-3.5 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+              {profileParseResult.profileNameMismatch && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                  <div>
+                    <strong className="font-black">Profile Name Mismatch: </strong>
+                    The uploaded Excel sheet lists &ldquo;{profileParseResult.excelProfileName}&rdquo;, while you selected &ldquo;{profileParseResult.targetProfileName}&rdquo;. Verify before applying.
+                  </div>
+                </div>
+              )}
+
+              {profileParseResult.unmatchedDoctorHeaders.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200">
+                  <strong className="font-black">Unmatched doctor column(s): </strong>
+                  <span>{profileParseResult.unmatchedDoctorHeaders.join(", ")}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeStdProfilePrices}
+                    onChange={(e) => setIncludeStdProfilePrices(e.target.checked)}
+                    className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                  />
+                  Update Standard Lab / Patient Price if changed in Excel
+                </label>
+
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={clearBlankProfileCells}
+                    onChange={(e) => setClearBlankProfileCells(e.target.checked)}
+                    className="rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                  />
+                  Clear existing rate if Excel cell is blank
+                </label>
+              </div>
+            </div>
+
+            {/* Diffs List */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {computedProfileDiff.totalChangedCount === 0 ? (
+                <div className="p-10 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
+                  <p className="text-sm font-black text-slate-800 dark:text-slate-200">
+                    No price changes detected
+                  </p>
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    The prices in the uploaded Excel match the current rates for {profileParseResult.targetProfileName}.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {computedProfileDiff.stdChanged && (
+                    <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/70 flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs font-black text-blue-900 dark:text-blue-200 uppercase tracking-wider">
+                        Standard Profile Price Update
+                      </span>
+                      <div className="flex items-center gap-4 text-xs font-bold text-slate-800 dark:text-slate-200">
+                        <span>
+                          Lab:{" "}
+                          <span className="text-slate-400 line-through">{computedProfileDiff.prevStdLab}</span>
+                          {" -> "}
+                          <strong className="text-emerald-700 dark:text-emerald-400">
+                            {computedProfileDiff.nextStdLab === "-" ? "-" : `₹${computedProfileDiff.nextStdLab}`}
+                          </strong>
+                        </span>
+                        <span>
+                          Patient:{" "}
+                          <span className="text-slate-400 line-through">{computedProfileDiff.prevStdPatient}</span>
+                          {" -> "}
+                          <strong className="text-blue-700 dark:text-blue-400">
+                            {computedProfileDiff.nextStdPatient === "-" ? "-" : `₹${computedProfileDiff.nextStdPatient}`}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {computedProfileDiff.diffs.length > 0 && (
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          <th className="py-2 px-3">Doctor</th>
+                          <th className="py-2 px-3 text-center">Lab Price</th>
+                          <th className="py-2 px-3 text-center">Patient Price</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {computedProfileDiff.diffs.map((d) => (
+                          <tr key={d.doctorId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                            <td className="py-2.5 px-3 text-xs font-black text-slate-900 dark:text-white">
+                              {d.doctorName}
+                              {d.doctorCode && (
+                                <span className="ml-1.5 text-[10px] font-mono text-blue-600 dark:text-blue-400">
+                                  ({d.doctorCode})
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-xs font-bold text-center">
+                              <span className="text-slate-400 line-through">{d.prevLab}</span>
+                              {" -> "}
+                              <strong className="text-emerald-700 dark:text-emerald-400">
+                                {d.nextLab === "-" ? "-" : `₹${d.nextLab}`}
+                              </strong>
+                            </td>
+                            <td className="py-2.5 px-3 text-xs font-bold text-center">
+                              <span className="text-slate-400 line-through">{d.prevPatient}</span>
+                              {" -> "}
+                              <strong className="text-blue-700 dark:text-blue-400">
+                                {d.nextPatient === "-" ? "-" : `₹${d.nextPatient}`}
+                              </strong>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {computedProfileDiff.totalChangedCount} total price update{computedProfileDiff.totalChangedCount === 1 ? "" : "s"} ready
+              </span>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setProfileParseResult(null)}
+                  className="px-4 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl font-bold text-xs transition-all cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyProfileExcel}
+                  disabled={savingProfileExcel || computedProfileDiff.totalChangedCount === 0}
+                  className="px-5 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-bold text-xs transition-all flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {savingProfileExcel ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  Apply Updates
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

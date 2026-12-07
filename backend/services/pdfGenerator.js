@@ -160,19 +160,19 @@ async function resetBrowser() {
  */
 function estimateResultRowPx(labelText, refRangeText, refRangesArr) {
     const labelStr = String(labelText || "");
-    const labelLines = Math.max(1, Math.ceil(labelStr.length / 36));
+    const labelLines = Math.max(1, Math.ceil(labelStr.length / 32));
 
     let refLines = 1;
     if (Array.isArray(refRangesArr) && refRangesArr.length > 0) {
-        refLines = refRangesArr.reduce((sum, line) => sum + Math.max(1, Math.ceil(String(line || "").trim().length / 34)), 0);
+        refLines = refRangesArr.reduce((sum, line) => sum + Math.max(1, Math.ceil(String(line || "").trim().length / 30)), 0);
     } else if (refRangeText && String(refRangeText).trim() !== "-") {
         refLines = String(refRangeText)
             .split(/\r\n|\r|\n/)
-            .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.trim().length / 34)), 0);
+            .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.trim().length / 30)), 0);
     }
 
     const lines = Math.max(labelLines, refLines);
-    return 10 + lines * 14.5;
+    return 11 + lines * 17;
 }
 
 function escapeHtmlForNote(str) {
@@ -539,7 +539,7 @@ const PATIENT_INFO_TABLE_CSS = `
                 overflow: hidden;
                 margin: 14px 0 14px 0;
                 font-family: 'Times New Roman', Georgia, serif;
-                font-size: 11px;
+                font-size: 12px;
                 color: #000000;
                 background: transparent;
             }
@@ -646,7 +646,7 @@ function extractPatientMeta(record, fallbackDate, containerAliases = {}) {
     };
 }
 
-function renderPatientInfoTable(record, meta, regNoOverride = null) {
+function renderPatientInfoTable(record, meta, regNoOverride = null, doctorDegree = "") {
     const sampleId = record.registrationNumber || regNoOverride || "N/A";
     return `
                             <table class="patient-info-table">
@@ -657,7 +657,7 @@ function renderPatientInfoTable(record, meta, regNoOverride = null) {
                                         <td style="width: 30%;"><span class="patient-info-label">Gender:</span> <span class="patient-info-value">${meta.patientGender}</span></td>
                                     </tr>
                                     <tr>
-                                        <td><span class="patient-info-label">Referred By:</span> <span class="patient-info-value">${cleanDoctorName(record.referredBy)}</span></td>
+                                        <td><span class="patient-info-label">Referred By:</span> <span class="patient-info-value">${formatReferredByWithDegree(record.referredBy, doctorDegree)}</span></td>
                                         <td><span class="patient-info-label">Sample Date:</span> <span class="patient-info-value" style="white-space: nowrap;">${meta.sampleDateText}</span></td>
                                         <td><span class="patient-info-label">Report Date:</span> <span class="patient-info-value" style="white-space: nowrap;">${meta.reportDateText}</span></td>
                                     </tr>
@@ -982,23 +982,12 @@ function buildPathologyReportHTML(record, options = {}) {
                 padding: 0 17mm;
             }
             ${PATIENT_INFO_TABLE_CSS}
-            /* Category Section Heading (Centered & Underlined Only) */
-            .category-heading {
+            /* Test Name Subheading (Centered + Black Line Below) */
+            .test-subheading {
                 font-size: 13px;
                 font-weight: 800;
                 color: #0f172a;
-                margin: 10px 0 4px 0;
                 text-align: center;
-                text-decoration: underline;
-                text-underline-offset: 3px;
-                letter-spacing: 0.3px;
-            }
-            /* Test Name Second Heading (Left Aligned under Main Heading + Black Line Below) */
-            .test-subheading {
-                font-size: 11.5px;
-                font-weight: 800;
-                color: #0f172a;
-                text-align: left;
                 text-transform: uppercase;
                 letter-spacing: 0.4px;
                 margin: 2px 0 6px 0;
@@ -1012,8 +1001,9 @@ function buildPathologyReportHTML(record, options = {}) {
             /* Results Table */
             .results-table {
                 width: 100%;
+                table-layout: fixed;
                 border-collapse: collapse;
-                font-size: 10.5px;
+                font-size: 12px;
                 margin-bottom: 4px;
             }
             .results-table th {
@@ -1022,16 +1012,20 @@ function buildPathologyReportHTML(record, options = {}) {
                 padding: 6px 8px;
                 text-align: left;
                 font-weight: 800;
-                font-size: 10.5px;
+                font-size: 11.5px;
                 text-transform: uppercase;
                 letter-spacing: 0.3px;
                 color: #0f172a;
+                word-wrap: break-word;
+                overflow-wrap: break-word;
             }
             .results-table td {
                 padding: 4.5px 8px;
                 border-bottom: 1px solid #f1f5f9;
                 vertical-align: top;
                 color: #0f172a;
+                word-wrap: break-word;
+                overflow-wrap: break-word;
             }
             .results-table td.result-val {
                 font-weight: 800;
@@ -1039,14 +1033,19 @@ function buildPathologyReportHTML(record, options = {}) {
                 text-align: center;
             }
             .results-table td.ref-range {
-                color: #475569;
-                font-size: 10px;
+                color: #000000;
+                font-weight: 500;
+                font-size: 11.5px;
                 white-space: pre-line;
+                text-align: left;
+                padding-left: 64px;
+                padding-right: 4px;
             }
             .test-main-heading {
                 font-weight: 800;
-                font-size: 11px;
+                font-size: 12.5px;
                 color: #0f172a;
+                text-align: center;
                 padding: 7px 8px 3px 8px !important;
                 border-bottom: 1.5px solid #cbd5e1 !important;
                 text-transform: uppercase;
@@ -1055,7 +1054,7 @@ function buildPathologyReportHTML(record, options = {}) {
             }
             .subcategory-heading {
                 font-weight: 700;
-                font-size: 10.5px;
+                font-size: 12px;
                 color: #0f172a;
                 text-decoration: underline;
                 padding: 8px 8px 3px 8px !important;
@@ -1065,18 +1064,18 @@ function buildPathologyReportHTML(record, options = {}) {
                 padding-left: 14px !important;
             }
             .test-method-line {
-                font-size: 9px;
+                font-size: 10px;
                 color: #64748b;
                 font-style: italic;
                 margin: 4px 0 14px 4px;
             }
             .test-note-cont-heading {
-                font-size: 11px;
+                font-size: 12.5px;
                 font-weight: 800;
                 color: #0f172a;
                 text-transform: uppercase;
                 margin: 4px 0 4px 2px;
-                text-align: left;
+                text-align: center;
             }
             .test-report-note-box {
                 border: 1px solid #475569;
@@ -1098,22 +1097,31 @@ function buildPathologyReportHTML(record, options = {}) {
                 margin-bottom: 0;
             }
             .footer-note {
-                font-size: 9px;
+                font-size: 10px;
                 color: #64748b;
                 font-style: italic;
                 margin-bottom: 10px;
             }
-            /* Signature Block — Right Aligned */
+            /* Signature Block — Bottom Right Aligned */
+            .report-bottom-block {
+                margin-top: auto;
+                padding-top: 8px;
+                display: flex;
+                flex-direction: column;
+                align-items: flex-end;
+                text-align: right;
+                flex-shrink: 0;
+            }
             .signature-section {
-                margin-top: 14px;
-                margin-bottom: 6px;
+                margin-top: 0;
+                margin-bottom: 4px;
                 display: flex;
                 flex-direction: column;
                 align-items: flex-end;
                 text-align: right;
             }
             .approved-label {
-                font-size: 9.5px;
+                font-size: 10.5px;
                 color: #64748b;
                 font-weight: 700;
                 text-transform: uppercase;
@@ -1131,6 +1139,8 @@ function buildPathologyReportHTML(record, options = {}) {
                 max-width: 145px;
                 object-fit: contain;
                 display: block;
+                transform: rotate(2deg);
+                transform-origin: center right;
             }
             .sig-name {
                 font-family: Georgia, 'Times New Roman', serif;
@@ -1142,12 +1152,12 @@ function buildPathologyReportHTML(record, options = {}) {
                 margin-bottom: 2px;
             }
             .sig-details {
-                font-size: 10px;
+                font-size: 11px;
                 font-weight: 700;
                 color: #1e293b;
             }
             .sig-role {
-                font-size: 9.5px;
+                font-size: 10.5px;
                 color: #64748b;
                 font-weight: 500;
             }
@@ -1163,13 +1173,8 @@ function buildPathologyReportHTML(record, options = {}) {
     </head>
     <body>
         ${reportPages.map((pageData, pageIndex) => {
-        const { categoryName, items, isLastInCat } = pageData;
+        const { items } = pageData;
         const isLastPage = pageIndex === totalReportPages - 1;
-
-        let titleDisplay = categoryName.trim().replace(/#+$/, "").trim();
-        if (titleDisplay === titleDisplay.toUpperCase()) {
-            titleDisplay = titleDisplay.split(" ").map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
-        }
 
         const methodText = items[0]?.method && items[0].method !== "-"
             ? items[0].method
@@ -1196,10 +1201,7 @@ function buildPathologyReportHTML(record, options = {}) {
                     <div class="report-content">
                         <div>
                             <!-- Patient Demographics Table -->
-                            ${renderPatientInfoTable(record, { sampleTypeText, patientAge, patientGender, sampleDrawnByText, sampleDateText, reportDateText })}
-
-                            <!-- Category Section Heading -->
-                            <div class="category-heading">${titleDisplay}</div>
+                            ${renderPatientInfoTable(record, { sampleTypeText, patientAge, patientGender, sampleDrawnByText, sampleDateText, reportDateText }, null, options.referredDoctorDegree || record.referredDoctorDegree || "")}
 
                             ${(() => {
                                 const sections = [];
@@ -1207,9 +1209,9 @@ function buildPathologyReportHTML(record, options = {}) {
                                 const tableHead = `
                                     <thead>
                                         <tr>
-                                            <th style="width: 44%;">Test Name</th>
-                                            <th style="width: 26%; text-align: center;">Observed Value</th>
-                                            <th style="width: 30%;">Reference Range</th>
+                                            <th style="width: 36%;">Test Name</th>
+                                            <th style="width: 28%; text-align: center;">Observed Value</th>
+                                            <th style="width: 36%; text-align: left; padding-left: 64px; padding-right: 4px;">Reference Range</th>
                                         </tr>
                                     </thead>`;
 
@@ -1267,8 +1269,10 @@ function buildPathologyReportHTML(record, options = {}) {
                             ` : ""}
 
                             <div class="footer-note">Note: Please correlate clinically. Contact us for any discrepancy.</div>
+                        </div>
 
-                            <!-- Biochemist Signature Directly Below Note (Right Aligned) -->
+                        <div class="report-bottom-block">
+                            <!-- Biochemist Signature Anchored Bottom Right -->
                             <div class="signature-section">
                                 <div class="approved-label">Approved by</div>
                                 ${signatureBase64 ? `
@@ -1281,9 +1285,9 @@ function buildPathologyReportHTML(record, options = {}) {
                                 <div class="sig-details">Dr. Ravi Kumar Manyam, Ph.D</div>
                                 <div class="sig-role">Biochemist</div>
                             </div>
-                        </div>
 
-                        <div class="page-number">Page ${pageIndex + 1} of ${totalReportPages}</div>
+                            <div class="page-number">Page ${pageIndex + 1} of ${totalReportPages}</div>
+                        </div>
                     </div>
 
                     <!-- Footer Banner -->
@@ -1388,13 +1392,24 @@ async function generatePathologyPDF(record, options = {}) {
         const tDuplexStart = timing ? performance.now() : 0;
 
         const reportDuplex = options.duplex === true;
+        const appendBackLast = options.appendBackLast === true;
         let finalPdfBuffer;
         if (usePdfLetterhead) {
-            // Fast single-pass merge: underlays medoraa letterhead; back.pdf is omitted for pathology reports unless explicitly enabled
-            finalPdfBuffer = await attachLetterheadAndDuplex(pdfBuffer, { ...options, duplex: reportDuplex, _timing: timing });
+            // Fast single-pass merge: underlays medoraa letterhead; appends back.pdf once at end when downloading
+            finalPdfBuffer = await attachLetterheadAndDuplex(pdfBuffer, {
+                ...options,
+                duplex: reportDuplex,
+                appendBackLast,
+                _timing: timing,
+            });
         } else {
-            // Pre-printed stationery / no-header path; back.pdf is omitted for pathology reports unless explicitly enabled
-            finalPdfBuffer = await attachDuplexBackside(pdfBuffer, { ...options, duplex: reportDuplex, _timing: timing });
+            // Pre-printed stationery / no-header path; appends back.pdf once at end when downloading
+            finalPdfBuffer = await attachDuplexBackside(pdfBuffer, {
+                ...options,
+                duplex: reportDuplex,
+                appendBackLast,
+                _timing: timing,
+            });
         }
 
         if (timing) {
@@ -1726,14 +1741,35 @@ async function generateTransferLabelPDF(record, hospitalDoc = null) {
  * e.g., "Dr.Harinath (Ref: DOC000008) (aksitha nursing home)" -> "Dr.Harinath"
  */
 function cleanDoctorName(referredBy) {
-    if (!referredBy || typeof referredBy !== "string") return "Self / Walk-in";
+    if (!referredBy || typeof referredBy !== "string") return "Self";
     const trimmed = referredBy.trim();
-    if (!trimmed || trimmed.toLowerCase() === "self" || trimmed.toLowerCase() === "walk-in") {
-        return "Self / Walk-in";
+    const lower = trimmed.toLowerCase();
+    if (
+        !trimmed ||
+        lower === "self" ||
+        lower === "walk-in" ||
+        lower === "walkin" ||
+        lower === "walk in" ||
+        lower === "walking" ||
+        lower === "self / walk-in" ||
+        lower === "self/walk-in" ||
+        lower === "self / walking" ||
+        lower === "self/walking"
+    ) {
+        return "Self";
     }
     // Remove all parenthesized annotations like (Ref: ...), (Hospital Name), (Lab Name), etc.
     const cleaned = trimmed.replace(/\s*\([^)]*\)/g, "").trim();
     return cleaned || trimmed;
+}
+
+function formatReferredByWithDegree(referredBy, doctorDegree = "") {
+    const name = cleanDoctorName(referredBy);
+    if (!name || name === "Self") return name || "Self";
+    const deg = String(doctorDegree || "").trim();
+    if (!deg) return name;
+    if (name.toLowerCase().endsWith(`/${deg.toLowerCase()}`)) return name;
+    return `${name}/${deg}`;
 }
 
 /**
@@ -1812,13 +1848,85 @@ function getTestPatientPrice(entity, record) {
     return resolveEntityPricing(entity, record).price;
 }
 
-function chunkItems(arr, size) {
-    if (!arr || arr.length === 0) return [];
+function estimateReceiptTestRowPx(t, record) {
+    const pricing = resolveEntityPricing(t, record);
+    const tName = typeof t === "string" ? t : (t.testName || t.name || "");
+    const tCat = (typeof t === "object" && t.category) ? t.category : "General";
+    const nameLen = String(tName).length + (pricing.isDoctorRate ? 11 : 0);
+    const nameLines = Math.max(1, Math.ceil(nameLen / 42));
+    const catLines = Math.max(1, Math.ceil(String(tCat).length / 18));
+    const lines = Math.max(nameLines, catLines);
+    return 12 + lines * 16;
+}
+
+function estimateReceiptProfileRowPx(p) {
+    const pName = typeof p === "string" ? p : (p.profileName || p.name || "Health Profile");
+    const pCode = (typeof p === "object" && p.code) ? p.code : "";
+    const includedTestNames = (typeof p === "object" && Array.isArray(p.tests))
+        ? p.tests.map((t) => (typeof t === "object" ? (t.testName || t.name) : String(t))).filter(Boolean)
+        : [];
+    const includedStr = includedTestNames.length > 0 ? includedTestNames.join(" • ") : "All panel tests included";
+    const nameLines = Math.max(1, Math.ceil(String(pName).length / 32)) + (pCode ? 1 : 0);
+    const includedLines = Math.max(1, Math.ceil(includedStr.length / 32));
+    const lines = Math.max(nameLines, includedLines);
+    return 14 + lines * 14.5;
+}
+
+/**
+ * Paginates receipt rows dynamically by estimated pixel height so pages display as many tests
+ * as fit comfortably without overlapping summary totals, signatures, or the footer.
+ */
+function paginateReceiptItems(items, estimateFn, maxPageRowsPx, maxLastPageRowsPx) {
+    if (!items || items.length === 0) return [];
+
     const chunks = [];
-    for (let i = 0; i < arr.length; i += size) {
-        chunks.push(arr.slice(i, i + size));
+    let currentRows = [];
+    let currentPx = 0;
+
+    items.forEach((item) => {
+        const rowPx = estimateFn(item);
+        if (currentRows.length > 0 && currentPx + rowPx > maxPageRowsPx) {
+            chunks.push({ rows: currentRows, rowsPx: currentPx });
+            currentRows = [item];
+            currentPx = rowPx;
+        } else {
+            currentRows.push(item);
+            currentPx += rowPx;
+        }
+    });
+
+    if (currentRows.length > 0) {
+        chunks.push({ rows: currentRows, rowsPx: currentPx });
     }
-    return chunks;
+
+    let needSummaryOnlyPage = false;
+    const last = chunks[chunks.length - 1];
+    if (last && last.rowsPx > maxLastPageRowsPx) {
+        const spillRows = [];
+        while (last.rows.length > 1 && last.rowsPx > maxLastPageRowsPx) {
+            const moved = last.rows.pop();
+            last.rowsPx -= estimateFn(moved);
+            spillRows.unshift(moved);
+        }
+        if (spillRows.length > 0) {
+            const extraChunks = paginateReceiptItems(spillRows, estimateFn, maxPageRowsPx, maxLastPageRowsPx);
+            chunks.push(...extraChunks);
+        } else if (last.rowsPx > maxLastPageRowsPx) {
+            needSummaryOnlyPage = true;
+        }
+    }
+
+    const result = chunks.map((c, idx) => ({
+        rows: c.rows,
+        isSummaryOnly: false,
+        showSummary: !needSummaryOnlyPage && idx === chunks.length - 1,
+    }));
+
+    if (needSummaryOnlyPage) {
+        result.push({ rows: [], isSummaryOnly: true, showSummary: true });
+    }
+
+    return result;
 }
 
 function renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases = {}) {
@@ -1950,15 +2058,40 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
     const hasProfiles = profiles.length > 0;
     const hasIndividualTests = standaloneTests.length > 0;
 
-    const standaloneChunks = chunkItems(standaloneTests, 6);
-    const profileChunks = chunkItems(profiles, 3);
+    const receiptMeta = extractPatientMeta(record, dateStr, containerAliases);
+    const sampleTypeExtraLines = Math.max(0, Math.ceil((receiptMeta.sampleTypeText || "").length / 26) - 1);
+    const referredExtraLines = Math.max(0, Math.ceil(cleanDoctorName(record.referredBy).length / 32) - 1);
+    const extraCardPx = (sampleTypeExtraLines + referredExtraLines) * 14;
+
+    const MAX_RECEIPT_ROWS_PX = Math.max(220, 620 - extraCardPx);
+    const MAX_RECEIPT_LAST_ROWS_PX = Math.max(180, 410 - extraCardPx);
+
+    const standaloneChunks = hasIndividualTests
+        ? paginateReceiptItems(
+            standaloneTests,
+            (t) => estimateReceiptTestRowPx(t, record),
+            MAX_RECEIPT_ROWS_PX,
+            hasProfiles ? MAX_RECEIPT_ROWS_PX : MAX_RECEIPT_LAST_ROWS_PX
+        )
+        : [];
+    const profileChunks = hasProfiles
+        ? paginateReceiptItems(
+            profiles,
+            (p) => estimateReceiptProfileRowPx(p),
+            MAX_RECEIPT_ROWS_PX,
+            MAX_RECEIPT_LAST_ROWS_PX
+        )
+        : [];
 
     const pages = [];
 
     if (hasIndividualTests && hasProfiles) {
-        // HYBRID: Individual tests on Page 1 (or Pages 1..N-1), Profiles on separate Page
-        standaloneChunks.forEach((chunk, chunkIdx) => {
-            const isLastTestChunk = chunkIdx === standaloneChunks.length - 1;
+        // HYBRID: Individual tests on Page 1..N, Profiles on separate Page(s)
+        let testSnoOffset = 0;
+        standaloneChunks.forEach((chunkObj) => {
+            const chunk = chunkObj.rows;
+            const currentStartSno = testSnoOffset + 1;
+            testSnoOffset += chunk.length;
             const contentHTML = `
                 <div>
                     ${renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases)}
@@ -1981,7 +2114,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                 const tCat = (typeof t === "object" && t.category) ? t.category : "General";
                 return `
                                     <tr>
-                                        <td style="text-align: center; font-weight: 700;">${(chunkIdx * 6) + idx + 1}</td>
+                                        <td style="text-align: center; font-weight: 700;">${currentStartSno + idx}</td>
                                         <td style="font-weight: 700;">
                                             ${tName}
                                             ${pricing.isDoctorRate ? `<span style="margin-left: 5px; font-size: 8.5px; background: #e0f2fe; color: #0284c7; padding: 1px 5px; border-radius: 3px; font-weight: 700;">(Dr. Rate)</span>` : ""}
@@ -2000,11 +2133,16 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
         });
 
         // Profiles separate page(s)
-        profileChunks.forEach((pChunk, pChunkIdx) => {
+        let profileSnoOffset = 0;
+        profileChunks.forEach((pChunkObj, pChunkIdx) => {
+            const pChunk = pChunkObj.rows;
+            const currentStartSno = profileSnoOffset + 1;
+            profileSnoOffset += pChunk.length;
             const isLastProfilePage = pChunkIdx === profileChunks.length - 1;
             const contentHTML = `
                 <div>
                     ${renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases)}
+                    ${!pChunkObj.isSummaryOnly ? `
                     <div class="section-title">
                         Prescribed Health Packages &amp; Profiles
                     </div>
@@ -2027,7 +2165,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                     : [];
                 return `
                                     <tr>
-                                        <td style="text-align: center; font-weight: 700;">${(pChunkIdx * 3) + idx + 1}</td>
+                                        <td style="text-align: center; font-weight: 700;">${currentStartSno + idx}</td>
                                         <td>
                                             <div style="font-weight: 800; font-size: 11.5px; color: #0f172a;">${pName}</div>
                                             ${pCode ? `<div style="font-size: 9.5px; color: #64748b; font-family: monospace; margin-top: 2px;">CODE: ${pCode}</div>` : ""}
@@ -2043,10 +2181,11 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             }).join("")}
                         </tbody>
                     </table>
+                    ` : ""}
                 </div>
-                ${isLastProfilePage
+                ${pChunkObj.showSummary
                     ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod)
-                    : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
+                    : `<div></div>`
                 }
             `;
             pages.push({ contentHTML, isPageBreak: !isLastProfilePage });
@@ -2054,11 +2193,16 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
 
     } else if (hasProfiles) {
         // ONLY profiles (no standalone tests)
-        profileChunks.forEach((pChunk, pChunkIdx) => {
+        let profileSnoOffset = 0;
+        profileChunks.forEach((pChunkObj, pChunkIdx) => {
+            const pChunk = pChunkObj.rows;
+            const currentStartSno = profileSnoOffset + 1;
+            profileSnoOffset += pChunk.length;
             const isLastProfilePage = pChunkIdx === profileChunks.length - 1;
             const contentHTML = `
                 <div>
                     ${renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases)}
+                    ${!pChunkObj.isSummaryOnly ? `
                     <div class="section-title">
                         Prescribed Health Packages &amp; Profiles
                     </div>
@@ -2081,7 +2225,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                     : [];
                 return `
                                     <tr>
-                                        <td style="text-align: center; font-weight: 700;">${(pChunkIdx * 3) + idx + 1}</td>
+                                        <td style="text-align: center; font-weight: 700;">${currentStartSno + idx}</td>
                                         <td>
                                             <div style="font-weight: 800; font-size: 11.5px; color: #0f172a;">${pName}</div>
                                             ${pCode ? `<div style="font-size: 9.5px; color: #64748b; font-family: monospace; margin-top: 2px;">CODE: ${pCode}</div>` : ""}
@@ -2097,10 +2241,11 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             }).join("")}
                         </tbody>
                     </table>
+                    ` : ""}
                 </div>
-                ${isLastProfilePage
+                ${pChunkObj.showSummary
                     ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod)
-                    : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
+                    : `<div></div>`
                 }
             `;
             pages.push({ contentHTML, isPageBreak: !isLastProfilePage });
@@ -2108,12 +2253,19 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
 
     } else {
         // ONLY individual tests (or empty)
-        const chunks = standaloneChunks.length > 0 ? standaloneChunks : [[]];
-        chunks.forEach((chunk, chunkIdx) => {
+        const chunks = standaloneChunks.length > 0
+            ? standaloneChunks
+            : [{ rows: [], isSummaryOnly: false, showSummary: true }];
+        let testSnoOffset = 0;
+        chunks.forEach((chunkObj, chunkIdx) => {
+            const chunk = chunkObj.rows;
+            const currentStartSno = testSnoOffset + 1;
+            testSnoOffset += chunk.length;
             const isLastPage = chunkIdx === chunks.length - 1;
             const contentHTML = `
                 <div>
                     ${renderReceiptPatientCard(record, regNo, dateStr, timeStr, containerAliases)}
+                    ${!chunkObj.isSummaryOnly ? `
                     <div class="section-title">
                         Prescribed Investigations &amp; Charges
                     </div>
@@ -2133,7 +2285,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                 const tCat = (typeof t === "object" && t.category) ? t.category : "General";
                 return `
                                     <tr>
-                                        <td style="text-align: center; font-weight: 700;">${(chunkIdx * 6) + idx + 1}</td>
+                                        <td style="text-align: center; font-weight: 700;">${currentStartSno + idx}</td>
                                         <td style="font-weight: 700;">
                                             ${tName}
                                             ${pricing.isDoctorRate ? `<span style="margin-left: 5px; font-size: 8.5px; background: #e0f2fe; color: #0284c7; padding: 1px 5px; border-radius: 3px; font-weight: 700;">(Dr. Rate)</span>` : ""}
@@ -2151,10 +2303,11 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                             `}
                         </tbody>
                     </table>
+                    ` : ""}
                 </div>
-                ${isLastPage
+                ${chunkObj.showSummary
                     ? renderReceiptSummaryAndSignatures(subtotal, discount, totalAmount, paidAmount, balanceDue, paymentMethod)
-                    : `<div style="text-align: right; font-size: 10px; font-weight: 700; color: #64748b; margin-bottom: 16px;">Continued on next page...</div>`
+                    : `<div></div>`
                 }
             `;
             pages.push({ contentHTML, isPageBreak: !isLastPage });
@@ -2243,6 +2396,7 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
             }
             .receipt-body {
                 flex: 1;
+                min-height: 0;
                 position: relative;
                 z-index: 1;
                 display: flex;
@@ -2276,6 +2430,8 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
                 flex-direction: column;
                 justify-content: space-between;
                 flex: 1;
+                min-height: 0;
+                overflow: hidden;
                 padding: 0 7.5%;
             }
             ${PATIENT_INFO_TABLE_CSS}

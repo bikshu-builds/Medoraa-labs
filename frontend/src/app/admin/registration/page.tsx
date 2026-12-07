@@ -452,19 +452,23 @@ const PatientRegistrationForm: React.FC = () => {
   const [hospitals, setHospitals] = useState<any[]>([]);
   const [isLoadingMaster, setIsLoadingMaster] = useState(true);
 
-  // Live clock states
+  // Live clock states & custom date/time override states
   const [liveDate, setLiveDate] = useState("");
   const [liveTime, setLiveTime] = useState("");
+  const [isCustomRegDateTime, setIsCustomRegDateTime] = useState(false);
+  const [customRegDate, setCustomRegDate] = useState("");
+  const [customRegTime, setCustomRegTime] = useState("");
 
   // Next Patient ID state & auto-population states
   const [nextPatientId, setNextPatientId] = useState<string>("");
   const [patientIdInput, setPatientIdInput] = useState<string>("");
   const [isExistingPatientLoaded, setIsExistingPatientLoaded] = useState<boolean>(false);
 
-  const fetchNextPatientId = async () => {
+  const fetchNextPatientId = async (overrideDate?: string) => {
     try {
       const token = localStorage.getItem("adminToken");
-      const res = await fetch(getApiUrl("/api/admin/registrations/next-id"), {
+      const query = overrideDate ? `?date=${encodeURIComponent(overrideDate)}` : "";
+      const res = await fetch(getApiUrl(`/api/admin/registrations/next-id${query}`), {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
@@ -495,23 +499,23 @@ const PatientRegistrationForm: React.FC = () => {
   const [sortOption, setSortOption] = useState<string>("DATE_DESC"); // DATE_DESC | DATE_ASC | NAME_ASC | NAME_DESC | DUE_DESC
   const [openHeaderFilter, setOpenHeaderFilter] = useState<string | null>(null);
 
-  // Helper date parser
+  // Helper date parser (prefers registrationDate so customized dates filter accurately)
   const getRegDateObj = (reg: any): Date | null => {
-    if (reg.createdAt) {
-      const d = new Date(reg.createdAt);
-      if (!isNaN(d.getTime())) return d;
-    }
     if (reg.registrationDate) {
-      const parts = reg.registrationDate.split("-");
+      const parts = String(reg.registrationDate).split("-");
       if (parts.length === 3) {
         if (parts[0].length === 4) {
-          const d = new Date(reg.registrationDate);
+          const d = new Date(`${reg.registrationDate}T00:00:00`);
           if (!isNaN(d.getTime())) return d;
         } else {
-          const d = new Date(`${parts[2]}-${parts[1]}-${parts[0]}`);
+          const d = new Date(`${parts[2]}-${parts[1]}-${parts[0]}T00:00:00`);
           if (!isNaN(d.getTime())) return d;
         }
       }
+    }
+    if (reg.createdAt) {
+      const d = new Date(reg.createdAt);
+      if (!isNaN(d.getTime())) return d;
     }
     return null;
   };
@@ -569,6 +573,7 @@ const PatientRegistrationForm: React.FC = () => {
       setIsExistingPatientLoaded(false);
     }
   }, [patientIdInput, registrations]);
+  const [customReferredBy, setCustomReferredBy] = useState<string>("");
   const [formData, setFormData] = useState({
     location: {
       state: "",
@@ -585,7 +590,7 @@ const PatientRegistrationForm: React.FC = () => {
     address: "",
     referredBy: "Self",
     sampleDrawnBy: "",
-    referralMode: "Self" as "Self" | "Hospital",
+    referralMode: "Self" as "Self" | "Hospital" | "Custom",
     selectedLab: "",
     selectedHospital: "",
     selectedDoctor: "",
@@ -1515,7 +1520,8 @@ const PatientRegistrationForm: React.FC = () => {
           const cleaned = buffer.trim();
           if (
             cleaned.toUpperCase().startsWith("REG-") ||
-            cleaned.toUpperCase().startsWith("S0")
+            cleaned.toUpperCase().startsWith("S0") ||
+            /^\d{6}-\d{2,}$/.test(cleaned)
           ) {
             e.preventDefault();
             setPatientSearchQuery(cleaned);
@@ -1550,10 +1556,12 @@ const PatientRegistrationForm: React.FC = () => {
     formData.age.value !== "" && Number(formData.age.value) > 0;
   const isNameValid = formData.patientName.trim() !== "";
   const isReferralValid =
-    (formData.referralMode || "Self") === "Self"
-      ? true
-      : (formData.selectedHospital || "").trim() !== "" &&
-      (formData.selectedDoctor || "").trim() !== "";
+    formData.referralMode === "Custom"
+      ? customReferredBy.trim() !== ""
+      : (formData.referralMode || "Self") === "Self"
+        ? true
+        : (formData.selectedHospital || "").trim() !== "" &&
+        (formData.selectedDoctor || "").trim() !== "";
 
   const transport = formData.sampleReceived;
   const isTransportValid = (() => {
@@ -1611,12 +1619,16 @@ const PatientRegistrationForm: React.FC = () => {
     if (!record) return;
 
     const refVal = record.referredBy || "Self";
-    let referralMode: "Self" | "Hospital" = "Self";
+    let referralMode: "Self" | "Hospital" | "Custom" = "Self";
     let selectedLab = "";
     let selectedHospital = "";
     let selectedDoctor = "";
 
-    if (refVal.startsWith("Self")) {
+    if (record.referralMode === "Custom") {
+      referralMode = "Custom";
+      setCustomReferredBy(refVal);
+    } else if (refVal.startsWith("Self")) {
+      setCustomReferredBy("");
       referralMode = "Self";
       const startIndex = refVal.indexOf("(");
       const endIndex = refVal.lastIndexOf(")");
@@ -1638,6 +1650,7 @@ const PatientRegistrationForm: React.FC = () => {
         }
       }
     } else {
+      setCustomReferredBy("");
       referralMode = "Hospital";
       const lastOpenParen = refVal.lastIndexOf(" (");
       const lastCloseParen = refVal.lastIndexOf(")");
@@ -1798,6 +1811,10 @@ const PatientRegistrationForm: React.FC = () => {
     setIsDraftRestored(false);
     setSavedRecord(null);
     setIsExistingPatientLoaded(false);
+    setIsCustomRegDateTime(false);
+    setCustomRegDate("");
+    setCustomRegTime("");
+    setCustomReferredBy("");
     setSelectedTestIds([]);
     setSelectedProfileIds([]);
     setActiveCatalogTab("tests");
@@ -1834,12 +1851,16 @@ const PatientRegistrationForm: React.FC = () => {
     try {
       const token = localStorage.getItem("adminToken");
 
-      const referredByValue =
-        (formData.referralMode || "Self") === "Hospital"
+      const hasDropdownSelection =
+        formData.referralMode !== "Custom" && currentReferredBy.trim() !== "";
+
+      const referredByValue = hasDropdownSelection
+        ? (formData.referralMode || "Self") === "Hospital"
           ? `${formData.selectedDoctor || ""} (${formData.selectedHospital || ""})`
           : formData.selectedLab && formData.selectedLab !== "Medoraa Labs (Our Lab)"
             ? `Self (${formData.selectedLab})`
-            : "Self";
+            : "Self"
+        : customReferredBy.trim();
 
       // Clean up sampleReceived depending on what is selected
       const cleanedSampleReceived = { ...formData.sampleReceived };
@@ -1866,6 +1887,12 @@ const PatientRegistrationForm: React.FC = () => {
         ...formData,
         referredBy: referredByValue,
         sampleReceived: cleanedSampleReceived,
+        ...(isCustomRegDateTime
+          ? {
+              ...(customRegDate ? { registrationDate: customRegDate } : {}),
+              ...(customRegTime ? { registrationTime: customRegTime } : {}),
+            }
+          : {}),
       };
 
       const res = await fetch(getApiUrl("/api/admin/registrations"), {
@@ -1882,6 +1909,10 @@ const PatientRegistrationForm: React.FC = () => {
         localStorage.removeItem("medoraa_registration_draft");
         setIsDraftRestored(false);
         setSavedRecord(data.data);
+        setIsCustomRegDateTime(false);
+        setCustomRegDate("");
+        setCustomRegTime("");
+        setCustomReferredBy("");
         fetchRegistrations();
         fetchNextPatientId();
 
@@ -2035,6 +2066,9 @@ const PatientRegistrationForm: React.FC = () => {
       ];
 
   const currentReferredBy = (() => {
+    if (formData.referralMode === "Custom") {
+      return "";
+    }
     if ((formData.referralMode || "Self") === "Self") {
       if (
         !formData.selectedLab ||
@@ -2066,6 +2100,15 @@ const PatientRegistrationForm: React.FC = () => {
   })();
 
   const handleReferredByChange = (val: string) => {
+    if (!val || val.trim() === "") {
+      setFormData((prev) => ({
+        ...prev,
+        referralMode: "Custom",
+        selectedDoctor: "",
+        selectedLab: "",
+      }));
+      return;
+    }
     if (val === "Self" || val === "Medoraa Labs (Our Lab)") {
       setFormData((prev) => ({
         ...prev,
@@ -4488,7 +4531,7 @@ const PatientRegistrationForm: React.FC = () => {
                     type="text"
                     value={patientIdInput}
                     onChange={(e) => setPatientIdInput(e.target.value)}
-                    placeholder="e.g. REG-20260903-0001"
+                    placeholder="e.g. 261207-01"
                     className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-blue-600 dark:text-blue-400 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 uppercase tracking-wide"
                   />
                 </div>
@@ -4706,6 +4749,9 @@ const PatientRegistrationForm: React.FC = () => {
                           ...prev,
                           selectedHospital: val,
                           selectedDoctor: "",
+                          ...(prev.referralMode === "Hospital"
+                            ? { referralMode: "Custom" }
+                            : {}),
                         }))
                       }
                       placeholder="Search hospital to filter doctors..."
@@ -4719,6 +4765,39 @@ const PatientRegistrationForm: React.FC = () => {
                       mandatory
                       placeholder="Search Self, Lab or Doctor..."
                     />
+
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                          Custom Referred By (Used when no option is selected above)
+                        </label>
+                        {formData.referralMode !== "Custom" ? (
+                          <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                            Ignored while dropdown is selected
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                            Active (no dropdown option selected)
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={customReferredBy}
+                        onChange={(e) => setCustomReferredBy(e.target.value)}
+                        placeholder={
+                          formData.referralMode === "Custom"
+                            ? "Enter referred by doctor / source name..."
+                            : "Clear 'Referred By' above (×) to use this input..."
+                        }
+                        className={cn(
+                          "w-full px-3 py-2 border rounded-lg text-xs outline-none transition-all font-semibold",
+                          formData.referralMode === "Custom"
+                            ? "bg-white dark:bg-slate-800 border-emerald-400 dark:border-emerald-700 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 text-slate-900 dark:text-slate-100"
+                            : "bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-700/70 text-slate-400 dark:text-slate-500",
+                        )}
+                      />
+                    </div>
 
                     {(formData.referralMode || "Self") === "Self" &&
                       (formData.selectedLab || "Medoraa Labs (Our Lab)") !==
@@ -5094,38 +5173,106 @@ const PatientRegistrationForm: React.FC = () => {
             <div className="space-y-4">
               {/* SECTION 5: REGISTRATION INFO */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800 rounded-xl p-4 md:p-5 shadow-sm space-y-4">
-                <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                  <span className="p-1 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-md">
-                    <FileText className="w-3.5 h-3.5" />
-                  </span>
-                  <h2 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider">
-                    Registration Info
-                  </h2>
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="p-1 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-md">
+                      <FileText className="w-3.5 h-3.5" />
+                    </span>
+                    <h2 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider">
+                      Registration Info
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isCustomRegDateTime) {
+                        const now = new Date();
+                        const yyyy = now.getFullYear();
+                        const mm = String(now.getMonth() + 1).padStart(2, "0");
+                        const dd = String(now.getDate()).padStart(2, "0");
+                        const hh = String(now.getHours()).padStart(2, "0");
+                        const min = String(now.getMinutes()).padStart(2, "0");
+                        const sec = String(now.getSeconds()).padStart(2, "0");
+                        const todayIso = `${yyyy}-${mm}-${dd}`;
+                        setCustomRegDate(todayIso);
+                        setCustomRegTime(`${hh}:${min}:${sec}`);
+                        setIsCustomRegDateTime(true);
+                      } else {
+                        setIsCustomRegDateTime(false);
+                        setCustomRegDate("");
+                        setCustomRegTime("");
+                        fetchNextPatientId();
+                      }
+                    }}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border",
+                      isCustomRegDateTime
+                        ? "bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 hover:bg-amber-100"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200"
+                    )}
+                    title={isCustomRegDateTime ? "Switch back to live system date & time" : "Manually customize registration date & time"}
+                  >
+                    {isCustomRegDateTime ? "Use Live Time" : "Customize"}
+                  </button>
                 </div>
 
                 <div className="space-y-3 text-xs font-bold text-slate-600 dark:text-slate-400">
-                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/40 pb-2">
-                    <span className="text-slate-400 font-medium flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5" /> System Date:
-                    </span>
-                    <span className="text-slate-800 dark:text-slate-200">
-                      {liveDate}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/40 pb-2">
-                    <span className="text-slate-400 font-medium flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5" /> System Time:
-                    </span>
-                    <span className="text-slate-800 dark:text-slate-200">
-                      {liveTime}
-                    </span>
-                  </div>
+                  {!isCustomRegDateTime ? (
+                    <>
+                      <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/40 pb-2">
+                        <span className="text-slate-400 font-medium flex items-center gap-1">
+                          <Calendar className="w-3.5 h-3.5" /> System Date:
+                        </span>
+                        <span className="text-slate-800 dark:text-slate-200">
+                          {liveDate}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/40 pb-2">
+                        <span className="text-slate-400 font-medium flex items-center gap-1">
+                          <Clock className="w-3.5 h-3.5" /> System Time:
+                        </span>
+                        <span className="text-slate-800 dark:text-slate-200">
+                          {liveTime}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="space-y-2.5 border-b border-slate-100 dark:border-slate-800/40 pb-2.5">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1">
+                          <Calendar className="w-3 h-3 text-blue-600" /> Custom Date
+                        </label>
+                        <input
+                          type="date"
+                          value={customRegDate}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomRegDate(val);
+                            if (val) fetchNextPatientId(val);
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-blue-600" /> Custom Time
+                        </label>
+                        <input
+                          type="time"
+                          step={1}
+                          value={customRegTime}
+                          onChange={(e) => setCustomRegTime(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400 font-medium">
                       ID Sequence:
                     </span>
                     <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded text-[10px] font-black tracking-widest uppercase">
-                      Pending Save
+                      {isCustomRegDateTime && nextPatientId ? nextPatientId : "Pending Save"}
                     </span>
                   </div>
                 </div>

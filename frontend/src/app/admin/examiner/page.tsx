@@ -1172,7 +1172,7 @@ export default function ExaminerDashboard() {
                                     Cancel
                                 </button>
                             </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 text-xs">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                                 <div>
                                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Patient Name</label>
                                     <input
@@ -1223,15 +1223,6 @@ export default function ExaminerDashboard() {
                                         type="text"
                                         value={patientForm.mobileNumber || ""}
                                         onChange={(e) => setPatientForm({ ...patientForm, mobileNumber: e.target.value })}
-                                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 text-xs"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Address</label>
-                                    <input
-                                        type="text"
-                                        value={patientForm.address || ""}
-                                        onChange={(e) => setPatientForm({ ...patientForm, address: e.target.value })}
                                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500 text-xs"
                                     />
                                 </div>

@@ -72,10 +72,24 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
     // Direct download helper (triggers browser download without opening blank tabs)
     const handleDownload = (withHeader: boolean) => {
         if (!record?._id) return;
+        const safeName =
+            String(record.patientName || "patient")
+                .trim()
+                .replace(/\s+/g, "_")
+                .replace(/[^a-zA-Z0-9_-]/g, "")
+                .replace(/^[_-]+|[_-]+$/g, "") || "patient";
+        const regNo = String(record.registrationNumber || "").trim();
+        const parts = regNo ? regNo.split("-") : [];
+        const totalCount =
+            parts.length >= 2 && parts[parts.length - 1]
+                ? parts[parts.length - 1]
+                : (regNo || String(record._id));
+        const downloadName = `report-${safeName}-${totalCount}${withHeader ? "" : "-letterhead"}.pdf`;
+
         const pdfUrl = getApiUrl(`/api/admin/registrations/${record._id}/pdf?header=${withHeader}&download=true`);
         const link = document.createElement("a");
         link.href = pdfUrl;
-        link.setAttribute("download", `Pathology_Report_${record.registrationNumber || record._id}${withHeader ? "" : "_Letterhead"}.pdf`);
+        link.setAttribute("download", downloadName);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);

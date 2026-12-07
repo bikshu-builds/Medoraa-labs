@@ -38,7 +38,9 @@ const {
     updateSampleDoctorPricing,
     deleteSample,
     deleteAllSamples,
-    importSamples
+    importSamples,
+    exportDoctorPricingExcel,
+    bulkUpdateSampleDoctorPricing
 } = require("../controllers/sample");
 
 // Profiles Directory Routes
@@ -48,7 +50,9 @@ const {
     createProfile,
     updateProfile,
     updateProfileDoctorPricing,
-    deleteProfile
+    deleteProfile,
+    exportProfileDoctorPricingExcel,
+    bulkUpdateProfileDoctorPricing
 } = require("../controllers/profile");
 const {
     getSettings,
@@ -95,6 +99,8 @@ router.put("/registrations/:id/transfer-sample", transferRegistrationSample);
 
 // Samples Directory Routes
 router.get("/samples", getSamples);
+router.get("/samples/doctor-pricing/export", exportDoctorPricingExcel);
+router.put("/samples/doctor-pricing/bulk", adminMiddleware, bulkUpdateSampleDoctorPricing);
 router.post("/samples", addSample);
 router.put("/samples/:id", updateSample);
 router.put("/samples/:id/doctor-pricing", updateSampleDoctorPricing);
@@ -104,6 +110,8 @@ router.post("/samples/import", importSamples);
 
 // Profiles Directory Routes
 router.get("/profiles", getProfiles);
+router.get("/profiles/:id/doctor-pricing/export", exportProfileDoctorPricingExcel);
+router.put("/profiles/:id/doctor-pricing/bulk", adminMiddleware, bulkUpdateProfileDoctorPricing);
 router.get("/profiles/:id", getProfileById);
 router.post("/profiles", createProfile);
 router.put("/profiles/:id", updateProfile);

@@ -142,8 +142,9 @@ function getBackPdfBytes() {
  * @returns {Promise<Buffer>} Combined duplex-ready PDF Buffer
  */
 async function attachDuplexBackside(originalPdfBuffer, options = {}) {
-  // If explicitly disabled, return original buffer
-  if (options.duplex === false || options.includeBackside === false) {
+  const isAppendBackLast = options.appendBackLast === true;
+  // If explicitly disabled (and not appending back page at last), return original buffer
+  if (!isAppendBackLast && (options.duplex === false || options.includeBackside === false)) {
     if (options._timing) options._timing.duplexRan = false;
     return Buffer.isBuffer(originalPdfBuffer)
       ? originalPdfBuffer
@@ -189,6 +190,10 @@ async function attachDuplexBackside(originalPdfBuffer, options = {}) {
     // Embed the first page of back.pdf once as a reusable XObject (minimizes output file size)
     const [embeddedBackPage] = await mergedDoc.embedPdf(backDoc, [0]);
 
+    let lastWidth = 595.28;
+    let lastHeight = 841.89;
+    let lastRotation = null;
+
     for (let i = 0; i < frontPageCount; i++) {
       // 1. Front Side: Copy original page
       const [copiedFrontPage] = await mergedDoc.copyPages(frontDoc, [i]);
@@ -197,34 +202,54 @@ async function attachDuplexBackside(originalPdfBuffer, options = {}) {
       const width = copiedFrontPage.getWidth();
       const height = copiedFrontPage.getHeight();
       const rotation = copiedFrontPage.getRotation();
+      lastWidth = width;
+      lastHeight = height;
+      lastRotation = rotation;
 
-      // 2. Back Side: Add matching page with identical dimensions and rotation
-      const backPage = mergedDoc.addPage([width, height]);
-      if (rotation && rotation.angle) {
-        backPage.setRotation(rotation);
+      // 2. Back Side: Interleave only when NOT in appendBackLast mode
+      if (!isAppendBackLast) {
+        const backPage = mergedDoc.addPage([width, height]);
+        if (rotation && rotation.angle) {
+          backPage.setRotation(rotation);
+        }
+
+        backPage.drawPage(embeddedBackPage, {
+          x: 0,
+          y: 0,
+          width,
+          height,
+        });
       }
+    }
 
+    // Append back.pdf once at the very end when appendBackLast is requested
+    if (isAppendBackLast) {
+      const backPage = mergedDoc.addPage([lastWidth, lastHeight]);
+      if (lastRotation && lastRotation.angle) {
+        backPage.setRotation(lastRotation);
+      }
       backPage.drawPage(embeddedBackPage, {
         x: 0,
         y: 0,
-        width,
-        height,
+        width: lastWidth,
+        height: lastHeight,
       });
     }
 
-    // Configure Duplex printing in PDF ViewerPreferences
+    // Configure Duplex printing in PDF ViewerPreferences (only when interleaving duplex pages)
     let viewerPreferences = mergedDoc.catalog.get(PDFName.of("ViewerPreferences"));
     if (!viewerPreferences || !(viewerPreferences instanceof PDFDict)) {
       viewerPreferences = mergedDoc.context.obj({});
       mergedDoc.catalog.set(PDFName.of("ViewerPreferences"), viewerPreferences);
     }
 
-    // Standard portrait flipping is Flip on Long Edge; Landscape flipping is Flip on Short Edge
-    const firstFrontPage = frontDoc.getPage(0);
-    const isPortrait = firstFrontPage.getHeight() >= firstFrontPage.getWidth();
-    const duplexMode = isPortrait ? "DuplexFlipLongEdge" : "DuplexFlipShortEdge";
-
-    viewerPreferences.set(PDFName.of("Duplex"), PDFName.of(duplexMode));
+    if (!isAppendBackLast) {
+      // Standard portrait flipping is Flip on Long Edge; Landscape flipping is Flip on Short Edge
+      const firstFrontPage = frontDoc.getPage(0);
+      const isPortrait = firstFrontPage.getHeight() >= firstFrontPage.getWidth();
+      const duplexMode = isPortrait ? "DuplexFlipLongEdge" : "DuplexFlipShortEdge";
+      viewerPreferences.set(PDFName.of("Duplex"), PDFName.of(duplexMode));
+    }
     viewerPreferences.set(PDFName.of("PrintScaling"), PDFName.of("None"));
 
     // If autoPrint requested, embed print JavaScript
@@ -287,10 +312,12 @@ async function attachLetterheadAndDuplex(reportPdfBuffer, options = {}) {
     throw new Error("Letterhead PDF contains 0 pages.");
   }
 
-  const isDuplex = options.duplex !== false && options.includeBackside !== false;
+  const isAppendBackLast = options.appendBackLast === true;
+  const isDuplex = !isAppendBackLast && options.duplex !== false && options.includeBackside !== false;
+  const needsBackPdf = isDuplex || isAppendBackLast;
   let backDoc = null;
   let backBytes = null;
-  if (isDuplex) {
+  if (needsBackPdf) {
     backBytes = getBackPdfBytes();
     if (backBytes && backBytes.length > 0) {
       try {
@@ -306,12 +333,18 @@ async function attachLetterheadAndDuplex(reportPdfBuffer, options = {}) {
   // 1. Embed the letterhead page 0 once as a reusable XObject
   const [embeddedLetterhead] = await mergedDoc.embedPdf(letterheadDoc, [0]);
 
-  // 2. If duplex enabled and backDoc available, embed back.pdf page 0 once
+  // 2. If duplex or appendBackLast enabled and backDoc available, embed back.pdf page 0 once
   let embeddedBackPage = null;
-  const canDuplex = !!(isDuplex && backDoc && backDoc.getPageCount() > 0);
-  if (canDuplex) {
+  const hasValidBackPdf = !!(backDoc && backDoc.getPageCount() > 0);
+  const canDuplex = !!(isDuplex && hasValidBackPdf);
+  const canAppendBackLast = !!(isAppendBackLast && hasValidBackPdf);
+  if (canDuplex || canAppendBackLast) {
     [embeddedBackPage] = await mergedDoc.embedPdf(backDoc, [0]);
   }
+
+  let lastWidth = 595.28;
+  let lastHeight = 841.89;
+  let lastRotation = null;
 
   // 3. For each front page of reportDoc:
   for (let i = 0; i < reportPageCount; i++) {
@@ -319,6 +352,9 @@ async function attachLetterheadAndDuplex(reportPdfBuffer, options = {}) {
     const reportPage = reportDoc.getPage(i);
     const { width, height } = reportPage.getSize();
     const rotation = reportPage.getRotation();
+    lastWidth = width;
+    lastHeight = height;
+    lastRotation = rotation;
 
     // Front page: Add page, draw letterhead first (underneath), then draw report content on top
     const frontPage = mergedDoc.addPage([width, height]);
@@ -351,6 +387,20 @@ async function attachLetterheadAndDuplex(reportPdfBuffer, options = {}) {
         height,
       });
     }
+  }
+
+  // Append back.pdf once at the very end when appendBackLast is active
+  if (canAppendBackLast && embeddedBackPage) {
+    const backPage = mergedDoc.addPage([lastWidth, lastHeight]);
+    if (lastRotation && lastRotation.angle) {
+      backPage.setRotation(lastRotation);
+    }
+    backPage.drawPage(embeddedBackPage, {
+      x: 0,
+      y: 0,
+      width: lastWidth,
+      height: lastHeight,
+    });
   }
 
   // 4. Configure ViewerPreferences (only set Duplex flip when backside pages were actually merged)
