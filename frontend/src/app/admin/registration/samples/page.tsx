@@ -62,6 +62,7 @@ interface SampleItem {
     units: string;
     referenceRange: string;
     reportNote?: string;
+    specialNote?: string;
     labPrice: string;
     patientPrice: string;
     doctorPricing?: DoctorPricingItem[];
@@ -131,6 +132,7 @@ export default function SamplesDirectoryPage() {
     const [units, setUnits] = useState("");
     const [referenceRange, setReferenceRange] = useState("");
     const [reportNote, setReportNote] = useState("");
+    const [specialNote, setSpecialNote] = useState("");
     const [labPrice, setLabPrice] = useState("");
     const [patientPrice, setPatientPrice] = useState("");
 
@@ -308,6 +310,7 @@ export default function SamplesDirectoryPage() {
         setUnits("");
         setReferenceRange("");
         setReportNote("");
+        setSpecialNote("");
         setLabPrice("");
         setPatientPrice("");
         setDoctorPricingForm({});
@@ -332,6 +335,7 @@ export default function SamplesDirectoryPage() {
         setUnits(sample.units || "");
         setReferenceRange(sample.referenceRange || "");
         setReportNote(sample.reportNote || "");
+        setSpecialNote(sample.specialNote || "");
         setLabPrice(sample.labPrice || "");
         setPatientPrice(sample.patientPrice || "");
         const initDocPricing: { [doctorId: string]: { labPrice: string; patientPrice: string } } = {};
@@ -433,6 +437,7 @@ export default function SamplesDirectoryPage() {
                         .map((l) => l.trim())
                         .filter(Boolean)
                         .join("\n"),
+                    specialNote: specialNote.trim(),
                     labPrice,
                     patientPrice,
                     doctorPricing: doctors.map((d) => ({
@@ -1830,6 +1835,14 @@ export default function SamplesDirectoryPage() {
                                                         Note
                                                     </span>
                                                 )}
+                                                {sample.specialNote && sample.specialNote.trim() !== "" && (
+                                                    <span
+                                                        className="px-1.5 py-0.5 bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 rounded text-[9px] font-extrabold uppercase"
+                                                        title={`Special Note: ${sample.specialNote}`}
+                                                    >
+                                                        Special Note
+                                                    </span>
+                                                )}
                                             </div>
                                         </td>
                                         <td className="py-3.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-400">{sample.organ}</td>
@@ -2119,6 +2132,24 @@ export default function SamplesDirectoryPage() {
                                     value={reportNote}
                                     onChange={setReportNote}
                                 />
+
+                                <div className="space-y-1">
+                                    <div className="flex items-center justify-between">
+                                        <label className="text-[10px] font-bold text-slate-550 dark:text-slate-450 uppercase">
+                                            Special Note (Optional)
+                                        </label>
+                                        <span className="text-[9.5px] font-semibold text-slate-400">
+                                            Displayed under Test Method in Report only if filled
+                                        </span>
+                                    </div>
+                                    <textarea
+                                        rows={2}
+                                        value={specialNote}
+                                        onChange={(e) => setSpecialNote(e.target.value)}
+                                        placeholder="Enter special note to display below Test Method in the report (leave blank to omit)..."
+                                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold focus:ring-2 focus:ring-blue-500 outline-none text-slate-800 dark:text-slate-200 resize-y"
+                                    />
+                                </div>
 
                                 {doctors.length > 0 && (
                                     <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">

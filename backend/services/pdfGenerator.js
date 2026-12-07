@@ -695,9 +695,10 @@ function buildPathologyReportHTML(record, options = {}) {
                 unit: t.unit || "",
                 referenceRange: typeof t === "object" ? (t.referenceRange || "-") : "-",
                 category: typeof t === "object" ? (t.category || t.organ || "GENERAL PATHOLOGY") : "GENERAL PATHOLOGY",
-                method: typeof t === "object" ? (t.method || "") : ""
+                method: typeof t === "object" ? (t.method || "") : "",
+                specialNote: typeof t === "object" ? (t.specialNote || "") : ""
             }))
-            : [{ testName: "Routine Pathology Parameter", resultValue: "", unit: "", referenceRange: "-", category: "GENERAL PATHOLOGY", method: "" }]
+            : [{ testName: "Routine Pathology Parameter", resultValue: "", unit: "", referenceRange: "-", category: "GENERAL PATHOLOGY", method: "", specialNote: "" }]
         );
 
     // Strictly render only tests that have entered result values (omit unentered pending tests from PDF)
@@ -755,11 +756,21 @@ function buildPathologyReportHTML(record, options = {}) {
                     ? String(matchedTest.reportNote).trim()
                     : ""));
 
+        const cleanSpecialNote = (val) => {
+            if (val === null || val === undefined) return "";
+            const s = String(val).trim();
+            return s === "-" ? "" : s;
+        };
+        const specialNoteStr = cleanSpecialNote(itemObj.specialNote)
+            || cleanSpecialNote(popTest?.specialNote)
+            || cleanSpecialNote(matchedTest?.specialNote);
+
         return {
             ...itemObj,
             category: categoryName.trim().toUpperCase(),
             method: methodStr,
             reportNote: reportNoteStr,
+            specialNote: specialNoteStr,
         };
     });
 
@@ -1069,6 +1080,24 @@ function buildPathologyReportHTML(record, options = {}) {
                 font-style: italic;
                 margin: 4px 0 14px 4px;
             }
+            .test-method-line.has-special-note {
+                margin-bottom: 4px;
+            }
+            .special-note-line {
+                font-size: 11px;
+                color: #0f172a;
+                font-weight: 500;
+                line-height: 1.4;
+                margin: 0 0 12px 4px;
+                word-wrap: break-word;
+                overflow-wrap: break-word;
+            }
+            .special-note-item {
+                margin-bottom: 2px;
+            }
+            .special-note-item:last-child {
+                margin-bottom: 0;
+            }
             .test-note-cont-heading {
                 font-size: 12.5px;
                 font-weight: 800;
@@ -1180,6 +1209,28 @@ function buildPathologyReportHTML(record, options = {}) {
             ? items[0].method
             : "Enzyme Kinetic Assay; Fully Automated Laboratory Analyzer";
 
+        const escapeSpecialNoteHtml = (raw) =>
+            String(raw || "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/\r\n|\r|\n/g, "<br/>");
+
+        const specialNotesOnPage = [];
+        const seenSpecialNotes = new Set();
+        items.forEach((it) => {
+            const snRaw = it?.specialNote ? String(it.specialNote).trim() : "";
+            const sn = snRaw === "-" ? "" : snRaw;
+            if (sn && !seenSpecialNotes.has(sn)) {
+                seenSpecialNotes.add(sn);
+                specialNotesOnPage.push({
+                    testName: it.testName || "",
+                    note: sn,
+                });
+            }
+        });
+        const hasSpecialNotes = specialNotesOnPage.length > 0;
+
         return `
                 <div class="report-page ${isLastPage ? 'last-page' : ''}">
                     ${effectiveWatermark && logoBase64 ? `
@@ -1260,7 +1311,16 @@ function buildPathologyReportHTML(record, options = {}) {
                                 flushSingles(sections.length === 0);
                                 return sections.join("");
                             })()}
-                            <div class="test-method-line">Test Method :- ${methodText}</div>
+                            <div class="test-method-line${hasSpecialNotes ? ' has-special-note' : ''}">Test Method :- ${methodText}</div>
+                            ${hasSpecialNotes ? `
+                            <div class="special-note-line">
+                                ${specialNotesOnPage.map((sn) => `
+                                    <div class="special-note-item">
+                                        <strong>Special Note${specialNotesOnPage.length > 1 && sn.testName ? ` (${escapeSpecialNoteHtml(sn.testName)})` : ""}:</strong> ${escapeSpecialNoteHtml(sn.note)}
+                                    </div>
+                                `).join("")}
+                            </div>
+                            ` : ""}
 
                             ${isLastPage && record.notes ? `
                                 <div style="font-size: 10px; color: #334155; margin-bottom: 8px;">
