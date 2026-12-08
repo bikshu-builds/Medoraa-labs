@@ -108,6 +108,10 @@ export default function SamplesDirectoryPage() {
     const [aliasSearch, setAliasSearch] = useState("");
     const [savingAliases, setSavingAliases] = useState(false);
 
+    // Global Default Report Heading (for tests without a test-group name on reports)
+    const [defaultReportHeading, setDefaultReportHeading] = useState("Blood Test");
+    const [savingReportHeading, setSavingReportHeading] = useState(false);
+
     // Doctor Column Accordion: exclusively one doctor column open at a time (or null if all closed)
     const [selectedDoctorColumnId, setSelectedDoctorColumnId] = useState<string | null>(null);
 
@@ -240,8 +244,43 @@ export default function SamplesDirectoryPage() {
             if (data.success && data.data?.containerAliases && typeof data.data.containerAliases === "object") {
                 setContainerAliases(data.data.containerAliases);
             }
+            if (data.success && data.data?.defaultReportHeading) {
+                setDefaultReportHeading(data.data.defaultReportHeading);
+            }
         } catch (err) {
             console.error("Error loading container aliases:", err);
+        }
+    };
+
+    const handleSaveDefaultReportHeading = async () => {
+        const trimmed = defaultReportHeading.trim();
+        if (!trimmed) {
+            showToast("error", "Default report heading cannot be empty");
+            return;
+        }
+        setSavingReportHeading(true);
+        try {
+            const token = localStorage.getItem("adminToken");
+            const res = await fetch(getApiUrl("/api/admin/settings/default-report-heading"), {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({ defaultReportHeading: trimmed })
+            });
+            const data = await res.json();
+            if (data.success) {
+                setDefaultReportHeading(data.data?.defaultReportHeading || trimmed);
+                showToast("success", "Default report heading saved!");
+            } else {
+                showToast("error", data.message || "Failed to save default report heading");
+            }
+        } catch (err) {
+            console.error("Error saving default report heading:", err);
+            showToast("error", "Error saving default report heading");
+        } finally {
+            setSavingReportHeading(false);
         }
     };
 
@@ -1381,6 +1420,38 @@ export default function SamplesDirectoryPage() {
                         </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
+                        <div
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xs"
+                            title="Default centered heading in reports for single tests without a test-group name"
+                        >
+                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                Report Heading:
+                            </span>
+                            <input
+                                type="text"
+                                value={defaultReportHeading}
+                                onChange={(e) => setDefaultReportHeading(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        handleSaveDefaultReportHeading();
+                                    }
+                                }}
+                                placeholder="Blood Test"
+                                disabled={userRole !== "admin"}
+                                className="w-28 px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-60"
+                            />
+                            {userRole === "admin" && (
+                                <button
+                                    type="button"
+                                    onClick={handleSaveDefaultReportHeading}
+                                    disabled={savingReportHeading}
+                                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[11px] transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                                >
+                                    {savingReportHeading ? "Saving..." : "Save"}
+                                </button>
+                            )}
+                        </div>
                         <button
                             type="button"
                             onClick={handleOpenContainerAliasModal}

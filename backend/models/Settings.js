@@ -15,6 +15,11 @@ const settingsSchema = new mongoose.Schema(
             type: mongoose.Schema.Types.Mixed,
             default: {},
         },
+        defaultReportHeading: {
+            type: String,
+            trim: true,
+            default: "Blood Test",
+        },
         updatedBy: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "Admin",

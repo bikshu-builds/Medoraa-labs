@@ -7,9 +7,18 @@ exports.getSettings = async (req, res) => {
     try {
         let settings = await Settings.findOne();
         if (!settings) {
-            settings = await Settings.create({ upiQrCode: "", upiId: "", containerAliases: {} });
+            settings = await Settings.create({
+                upiQrCode: "",
+                upiId: "",
+                containerAliases: {},
+                defaultReportHeading: "Blood Test",
+            });
         }
-        res.status(200).json({ success: true, data: settings });
+        const dataObj = settings.toObject ? settings.toObject() : { ...settings };
+        if (!dataObj.defaultReportHeading || String(dataObj.defaultReportHeading).trim() === "") {
+            dataObj.defaultReportHeading = "Blood Test";
+        }
+        res.status(200).json({ success: true, data: dataObj });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });
     }
@@ -47,6 +56,47 @@ exports.updateContainerAliases = async (req, res) => {
             success: true,
             message: "Container display nicknames saved successfully",
             data: settings.containerAliases || {},
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// @desc    Update global default report heading for tests without a parent test heading
+// @route   PUT /api/admin/settings/default-report-heading
+exports.updateDefaultReportHeading = async (req, res) => {
+    try {
+        const rawHeading = req.body?.defaultReportHeading;
+        const cleaned = String(rawHeading ?? "").trim();
+        if (!cleaned) {
+            return res.status(400).json({
+                success: false,
+                message: "Default report heading cannot be empty",
+            });
+        }
+
+        let settings = await Settings.findOne();
+        if (!settings) {
+            settings = new Settings({
+                upiQrCode: "",
+                upiId: "",
+                containerAliases: {},
+                defaultReportHeading: cleaned,
+            });
+        } else {
+            settings.defaultReportHeading = cleaned;
+        }
+
+        if (req.user && req.user.id) {
+            settings.updatedBy = req.user.id;
+        }
+
+        await settings.save();
+
+        res.status(200).json({
+            success: true,
+            message: "Default report heading saved successfully",
+            data: { defaultReportHeading: settings.defaultReportHeading },
         });
     } catch (err) {
         res.status(500).json({ success: false, message: err.message });

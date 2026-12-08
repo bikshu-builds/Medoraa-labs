@@ -358,7 +358,7 @@ function getItemHeightPx(item, isConsecutiveSingle = false) {
     }
 
     const rowPx = estimateResultRowPx(itemObj.testName, itemObj.referenceRange, itemObj.referenceRanges);
-    return (isConsecutiveSingle ? 0 : 28) + rowPx + notePx;
+    return (isConsecutiveSingle ? 0 : 56) + rowPx + notePx;
 }
 
 /**
@@ -608,7 +608,8 @@ function extractPatientMeta(record, fallbackDate, containerAliases = {}) {
 
     const patientAge = record.age ? `${record.age.value}${record.age.type ? ` ${record.age.type}` : ""}` : "N/A";
     const patientGender = record.gender || "N/A";
-    const sampleDrawnByText = record.sampleDrawnBy || record.sampleReceived?.employee?.name || record.sampleReceived?.person?.name || "Medoraa Labs";
+    const rawSampleDrawnBy = record.sampleDrawnBy || record.sampleReceived?.employee?.name || record.sampleReceived?.person?.name || "Medoraa Labs";
+    const sampleDrawnByText = String(rawSampleDrawnBy).replace(/^\s*Drawn\s+at\s+/i, "").trim() || "Medoraa Labs";
     const sampleDateText = (record.registrationDate || todayFormatted).replace(/\//g, "-");
     let reportDateText = todayFormatted;
     if (record.authorizedAt && typeof record.authorizedAt === "string") {
@@ -1205,6 +1206,15 @@ function buildPathologyReportHTML(record, options = {}) {
         const { items } = pageData;
         const isLastPage = pageIndex === totalReportPages - 1;
 
+        const defaultReportHeading = (options.defaultReportHeading && String(options.defaultReportHeading).trim())
+            ? String(options.defaultReportHeading).trim()
+            : "Blood Test";
+        const escapeHeadingHtml = (raw) =>
+            String(raw || "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;");
+
         const methodText = items[0]?.method && items[0].method !== "-"
             ? items[0].method
             : "Enzyme Kinetic Assay; Fully Automated Laboratory Analyzer";
@@ -1269,7 +1279,7 @@ function buildPathologyReportHTML(record, options = {}) {
                                 const flushSingles = (withDivider) => {
                                     if (pendingSingleRows.length === 0) return;
                                     sections.push(`
-                                        ${withDivider ? '<div class="category-black-divider"></div>' : ''}
+                                        <div class="test-subheading"${!withDivider ? ' style="margin-top: 10px;"' : ''}>${escapeHeadingHtml(defaultReportHeading)}</div>
                                         <table class="results-table">
                                             ${tableHead}
                                             <tbody>
@@ -1282,16 +1292,18 @@ function buildPathologyReportHTML(record, options = {}) {
 
                                 items.forEach((item) => {
                                     const itemObj = item.toObject ? item.toObject() : item;
+                                    const rawItemName = itemObj.testName ? String(itemObj.testName).trim() : "";
+                                    const resolvedTestHeading = (rawItemName && rawItemName !== "-") ? rawItemName : defaultReportHeading;
                                     if (itemObj._noteOnlyChunk) {
                                         flushSingles(sections.length === 0);
                                         sections.push(`
-                                            <div class="test-note-cont-heading"${sections.length > 0 ? ' style="margin-top: 8px;"' : ''}>${itemObj.testName} — Note${itemObj._noteContIndex > 0 ? " (Cont.)" : ""}</div>
+                                            <div class="test-note-cont-heading"${sections.length > 0 ? ' style="margin-top: 8px;"' : ''}>${escapeHeadingHtml(resolvedTestHeading)} — Note${itemObj._noteContIndex > 0 ? " (Cont.)" : ""}</div>
                                             <div class="test-report-note-box">${formatReportNoteHtml(itemObj.reportNote)}</div>
                                         `);
                                     } else if (isMultiParameterTest(itemObj)) {
                                         flushSingles(sections.length === 0);
                                         sections.push(`
-                                            <div class="test-subheading"${sections.length > 0 ? ' style="margin-top: 10px;"' : ''}>${itemObj.testName}</div>
+                                            <div class="test-subheading"${sections.length > 0 ? ' style="margin-top: 10px;"' : ''}>${escapeHeadingHtml(resolvedTestHeading)}</div>
                                             <table class="results-table">
                                                 ${tableHead}
                                                 <tbody>
@@ -1828,8 +1840,9 @@ function formatReferredByWithDegree(referredBy, doctorDegree = "") {
     if (!name || name === "Self") return name || "Self";
     const deg = String(doctorDegree || "").trim();
     if (!deg) return name;
-    if (name.toLowerCase().endsWith(`/${deg.toLowerCase()}`)) return name;
-    return `${name}/${deg}`;
+    const baseName = name.replace(/\.+$/, "");
+    if (baseName.toLowerCase().endsWith(`.${deg.toLowerCase()}`)) return baseName;
+    return `${baseName}.${deg}`;
 }
 
 /**

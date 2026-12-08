@@ -17,6 +17,7 @@ const {
     updateRegistrationTests,
     updateRegistrationPayment,
     updateRegistrationAuthorization,
+    updateRegistrationDemographics,
     transferRegistrationSample,
     calculateTestFormulas,
     getRegistrationTestsConfig,
@@ -57,6 +58,7 @@ const {
 const {
     getSettings,
     updateContainerAliases,
+    updateDefaultReportHeading,
     uploadQrCode,
     deleteQrCode
 } = require("../controllers/settings");
@@ -93,6 +95,7 @@ router.delete("/registrations/:id", deleteRegistration);
 router.put("/registrations/:id/tests", updateRegistrationTests);
 router.put("/registrations/:id/payment", updateRegistrationPayment);
 router.put("/registrations/:id/authorization", updateRegistrationAuthorization);
+router.put("/registrations/:id/demographics", updateRegistrationDemographics);
 router.post("/registrations/:id/tests/:testId/calculate", calculateTestFormulas);
 router.get("/registrations/:id/tests-config", getRegistrationTestsConfig);
 router.put("/registrations/:id/transfer-sample", transferRegistrationSample);
@@ -121,6 +124,7 @@ router.delete("/profiles/:id", deleteProfile);
 // Settings & Configuration Routes
 router.get("/settings", getSettings);
 router.put("/settings/container-aliases", updateContainerAliases);
+router.put("/settings/default-report-heading", updateDefaultReportHeading);
 
 // Admin-only Mutation Routes
 router.use(adminMiddleware);

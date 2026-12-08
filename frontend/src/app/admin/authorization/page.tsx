@@ -122,6 +122,11 @@ export default function AuthorizationDashboard() {
 
     // Patient Demographic Editing State
     const [isEditingPatient, setIsEditingPatient] = useState(false);
+    const [isSavingPatient, setIsSavingPatient] = useState(false);
+    const [doctorsList, setDoctorsList] = useState<any[]>([]);
+    const [hospitalsList, setHospitalsList] = useState<any[]>([]);
+    const [referralHospitalFilter, setReferralHospitalFilter] = useState("");
+    const [useCustomReferral, setUseCustomReferral] = useState(false);
     const [patientForm, setPatientForm] = useState({
         patientName: "",
         ageValue: "",
@@ -227,6 +232,29 @@ export default function AuthorizationDashboard() {
             }
         }
         fetchRegistrations();
+        const loadReferralSources = async () => {
+            try {
+                const token = localStorage.getItem("adminToken");
+                const [docRes, hospRes] = await Promise.all([
+                    fetch(getApiUrl("/api/admin/doctors"), {
+                        headers: { "Authorization": `Bearer ${token}` }
+                    }),
+                    fetch(getApiUrl("/api/admin/hospitals"), {
+                        headers: { "Authorization": `Bearer ${token}` }
+                    })
+                ]);
+                const [docJson, hospJson] = await Promise.all([docRes.json(), hospRes.json()]);
+                if (docJson.success && Array.isArray(docJson.data)) {
+                    setDoctorsList(docJson.data.filter((d: any) => d.isActive !== false));
+                }
+                if (hospJson.success && Array.isArray(hospJson.data)) {
+                    setHospitalsList(hospJson.data);
+                }
+            } catch (err) {
+                console.error("Failed to fetch doctors/hospitals for authorization desk:", err);
+            }
+        };
+        loadReferralSources();
     }, []);
 
     useEffect(() => {
@@ -247,8 +275,10 @@ export default function AuthorizationDashboard() {
                 gender: selectedRecord.gender || "Male",
                 mobileNumber: selectedRecord.mobileNumber || "",
                 address: selectedRecord.address || "",
-                referredBy: selectedRecord.referredBy || ""
+                referredBy: selectedRecord.referredBy || "Self"
             });
+            setReferralHospitalFilter("");
+            setUseCustomReferral(false);
             setIsEditingPatient(false);
 
             // Fetch dynamic test configurations & formulas for this patient's tests
@@ -631,19 +661,63 @@ export default function AuthorizationDashboard() {
         });
     };
 
-    const handleApplyPatientChanges = () => {
+    const handleApplyPatientChanges = async () => {
         if (!selectedRecord) return;
         const updatedAge = { value: Number(patientForm.ageValue) || 0, type: patientForm.ageType };
-        const updatedRecord = {
-            ...selectedRecord,
+        const finalReferredBy = (patientForm.referredBy || "").trim() || "Self";
+        const updatedFields = {
             patientName: patientForm.patientName,
             age: updatedAge,
             gender: patientForm.gender,
             mobileNumber: patientForm.mobileNumber,
-            address: patientForm.address,
-            referredBy: patientForm.referredBy
+            referredBy: finalReferredBy
         };
-        setSelectedRecord(updatedRecord);
+
+        if (selectedRecord._id && selectedRecord._id !== "demo-1" && selectedRecord._id !== "demo-2") {
+            setIsSavingPatient(true);
+            try {
+                const token = localStorage.getItem("adminToken");
+                const res = await fetch(getApiUrl(`/api/admin/registrations/${selectedRecord._id}/demographics`), {
+                    method: "PUT",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${token}`
+                    },
+                    body: JSON.stringify(updatedFields)
+                });
+                const data = await res.json();
+                if (!data.success) {
+                    alert(data.message || "Failed to save patient & referral changes");
+                    setIsSavingPatient(false);
+                    return;
+                }
+                const savedRec = data.data
+                    ? { ...selectedRecord, ...data.data, authorizationStatus: data.data.authorizationStatus || selectedRecord.authorizationStatus }
+                    : { ...selectedRecord, ...updatedFields };
+                setSelectedRecord(savedRec);
+                const nextList = registrations.map((item) => item._id === selectedRecord._id ? savedRec : item);
+                setRegistrations(nextList);
+                localStorage.setItem("medoraa_shared_registrations", JSON.stringify(nextList));
+                setSuccessMessage("Patient & referral details saved and synced!");
+                setTimeout(() => setSuccessMessage(""), 2500);
+            } catch (err) {
+                console.error("Failed to save patient demographics:", err);
+                alert("Network error while saving patient & referral details");
+                setIsSavingPatient(false);
+                return;
+            } finally {
+                setIsSavingPatient(false);
+            }
+        } else {
+            const updatedRecord = {
+                ...selectedRecord,
+                ...updatedFields,
+                address: patientForm.address,
+            };
+            setSelectedRecord(updatedRecord);
+        }
+
+        setPatientForm((prev) => ({ ...prev, referredBy: finalReferredBy }));
         setIsEditingPatient(false);
     };
 
@@ -725,6 +799,7 @@ export default function AuthorizationDashboard() {
                 gender: patientForm.gender,
                 mobileNumber: patientForm.mobileNumber,
                 address: patientForm.address,
+                referredBy: (patientForm.referredBy || "").trim() || "Self",
                 testResults: combinedTestResults,
                 authorizationStatus: newStatus,
                 notes: remark !== undefined ? remark : pathologistNotes,
@@ -754,6 +829,7 @@ export default function AuthorizationDashboard() {
                             gender: patientForm.gender,
                             mobileNumber: patientForm.mobileNumber,
                             address: patientForm.address,
+                            referredBy: (patientForm.referredBy || "").trim() || "Self",
                             authorizationStatus: newStatus,
                             testResults: combinedTestResults,
                             authorizedBy: user?.name || "Medical Pathologist",
@@ -795,6 +871,7 @@ export default function AuthorizationDashboard() {
                         gender: patientForm.gender,
                         mobileNumber: patientForm.mobileNumber,
                         address: patientForm.address,
+                        referredBy: (patientForm.referredBy || "").trim() || "Self",
                         authorizationStatus: newStatus,
                         testResults: combinedTestResults,
                         authorizedBy: user?.name || "Medical Pathologist",
@@ -931,11 +1008,12 @@ export default function AuthorizationDashboard() {
                                             </span>
                                         </>
                                     )}
-                                    {patientForm.address && (
+                                    {(patientForm.referredBy || selectedRecord.referredBy) && (
                                         <>
                                             <span className="text-slate-300">•</span>
-                                            <span className="text-[11px] text-slate-500 truncate max-w-[220px]" title={patientForm.address}>
-                                                {patientForm.address}
+                                            <span className="flex items-center gap-1 text-[11px] text-amber-700 font-bold truncate max-w-[260px]" title={`Referred By: ${patientForm.referredBy || selectedRecord.referredBy}`}>
+                                                <Stethoscope className="w-3 h-3 text-amber-600 shrink-0" />
+                                                {patientForm.referredBy || selectedRecord.referredBy}
                                             </span>
                                         </>
                                     )}
@@ -954,6 +1032,7 @@ export default function AuthorizationDashboard() {
                                         gender: patientForm.gender,
                                         mobileNumber: patientForm.mobileNumber,
                                         address: patientForm.address,
+                                        referredBy: (patientForm.referredBy || "").trim() || "Self",
                                         testResults: editableResults,
                                         notes: pathologistNotes
                                     });
@@ -1074,6 +1153,108 @@ export default function AuthorizationDashboard() {
                                     />
                                 </div>
                             </div>
+                            {/* Referral Module Information */}
+                            {(() => {
+                                const hospitalNames = Array.from(
+                                    new Set(hospitalsList.map((h: any) => h.hospitalName).filter(Boolean))
+                                );
+                                const refOptions: Array<{ label: string; value: string }> = [
+                                    { label: "Self", value: "Self" },
+                                    ...(referralHospitalFilter
+                                        ? hospitalsList
+                                            .filter((h: any) => h.hospitalName === referralHospitalFilter)
+                                            .flatMap((h: any) =>
+                                                (h.labs || []).map((l: any) => ({
+                                                    label: `Lab: ${l.labName} (${h.hospitalName})`,
+                                                    value: `Self (${l.labName} (${h.hospitalName}))`
+                                                }))
+                                            )
+                                        : hospitalsList.flatMap((h: any) =>
+                                            (h.labs || []).map((l: any) => ({
+                                                label: `Lab: ${l.labName} (${h.hospitalName})`,
+                                                value: `Self (${l.labName} (${h.hospitalName}))`
+                                            }))
+                                        )),
+                                    ...doctorsList
+                                        .filter((d: any) => {
+                                            if (!referralHospitalFilter) return true;
+                                            const docHosp = typeof d.hospitalId === "object" ? d.hospitalId?.hospitalName : d.hospitalId;
+                                            return docHosp === referralHospitalFilter;
+                                        })
+                                        .map((d: any) => {
+                                            const refCode = d.doctorCode || String(d._id || "").slice(-4).toUpperCase();
+                                            const hospName = (typeof d.hospitalId === "object" ? d.hospitalId?.hospitalName : d.hospitalId) || "Independent";
+                                            if (d.affiliationType === "LAB" && d.labId && typeof d.labId === "object") {
+                                                const val = `${d.doctorName} (Ref: ${refCode}) (Lab: ${d.labId.labName})`;
+                                                return { label: `${d.doctorName} (${refCode}) — ${d.labId.labName}`, value: val };
+                                            }
+                                            const val = `${d.doctorName} (Ref: ${refCode}) (${hospName})`;
+                                            return { label: `${d.doctorName} (${refCode}) — ${hospName}`, value: val };
+                                        })
+                                ];
+
+                                const currentRef = patientForm.referredBy || "Self";
+                                const isKnownOption = !useCustomReferral && refOptions.some((o) => o.value === currentRef);
+                                const dropdownVal = isKnownOption ? currentRef : "__CUSTOM__";
+
+                                return (
+                                    <div className="pt-2 border-t border-slate-200/70 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                Referral Hospital (Optional Filter)
+                                            </label>
+                                            <select
+                                                value={referralHospitalFilter}
+                                                onChange={(e) => setReferralHospitalFilter(e.target.value)}
+                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                            >
+                                                <option value="">All Hospitals / Direct</option>
+                                                {hospitalNames.map((hName) => (
+                                                    <option key={hName} value={hName}>{hName}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                Referred By (Doctor / Lab / Self)
+                                            </label>
+                                            <select
+                                                value={dropdownVal}
+                                                onChange={(e) => {
+                                                    const v = e.target.value;
+                                                    if (v === "__CUSTOM__") {
+                                                        setUseCustomReferral(true);
+                                                    } else {
+                                                        setUseCustomReferral(false);
+                                                        setPatientForm({ ...patientForm, referredBy: v });
+                                                    }
+                                                }}
+                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                            >
+                                                {refOptions.map((opt) => (
+                                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                                ))}
+                                                <option value="__CUSTOM__">Custom / Manual Entry</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                {dropdownVal === "__CUSTOM__" ? "Custom Referred By *" : "Selected Referral Value"}
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={patientForm.referredBy}
+                                                onChange={(e) => {
+                                                    setUseCustomReferral(true);
+                                                    setPatientForm({ ...patientForm, referredBy: e.target.value });
+                                                }}
+                                                placeholder="Enter doctor / referral source..."
+                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                            />
+                                        </div>
+                                    </div>
+                                );
+                            })()}
                             <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/60">
                                 <button
                                     type="button"
@@ -1084,11 +1265,12 @@ export default function AuthorizationDashboard() {
                                 </button>
                                 <button
                                     type="button"
+                                    disabled={isSavingPatient}
                                     onClick={handleApplyPatientChanges}
-                                    className="flex items-center gap-1 px-3.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] shadow-xs transition-all cursor-pointer"
+                                    className="flex items-center gap-1 px-3.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] shadow-xs transition-all cursor-pointer disabled:opacity-50"
                                 >
-                                    <Check className="w-3 h-3" />
-                                    Save Changes
+                                    {isSavingPatient ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                                    {isSavingPatient ? "Saving..." : "Save Changes"}
                                 </button>
                             </div>
                         </div>

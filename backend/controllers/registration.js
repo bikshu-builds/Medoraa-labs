@@ -751,6 +751,61 @@ exports.updateRegistrationAuthorization = async (req, res) => {
   }
 };
 
+// @desc    Update patient demographic & referral details without altering authorization status
+// @route   PUT /api/admin/registrations/:id/demographics
+exports.updateRegistrationDemographics = async (req, res) => {
+  try {
+    const {
+      patientName,
+      age,
+      gender,
+      mobileNumber,
+      address,
+      referredBy,
+    } = req.body;
+
+    const updateData = {};
+    if (patientName !== undefined) updateData.patientName = String(patientName).trim();
+    if (age !== undefined) updateData.age = age;
+    if (gender !== undefined) updateData.gender = gender;
+    if (mobileNumber !== undefined) updateData.mobileNumber = String(mobileNumber).trim();
+    if (address !== undefined) updateData.address = String(address).trim();
+    if (referredBy !== undefined) updateData.referredBy = String(referredBy).trim() || "Self";
+
+    const registration = await PatientRegistration.findByIdAndUpdate(
+      req.params.id,
+      updateData,
+      { new: true, runValidators: true },
+    )
+      .populate({
+        path: "tests",
+        populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+      })
+      .populate("testResults.testId")
+      .populate({
+        path: "profiles",
+        populate: [
+          { path: "tests", select: "testName category organ container patientPrice labPrice" },
+          { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+        ],
+      });
+
+    if (!registration) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Registration not found" });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Patient & referral details updated successfully",
+      data: registration,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 // @desc    Dynamically calculate formula outputs for a test within a patient registration
 // @route   POST /api/admin/registrations/:id/tests/:testId/calculate
 // @access  Private (Staff: Admin, Examiner)
@@ -1044,7 +1099,7 @@ exports.downloadReportPDF = async (req, res) => {
 
     // Generate PDF Buffer
     const [labSettings, referredDoctorDegree] = await Promise.all([
-      Settings.findOne().select("containerAliases").lean(),
+      Settings.findOne().select("containerAliases defaultReportHeading").lean(),
       resolveReferredDoctorDegree(registration.referredBy),
     ]);
     const pdfBuffer = await generatePathologyPDF(registration, {
@@ -1053,6 +1108,7 @@ exports.downloadReportPDF = async (req, res) => {
       duplex,
       appendBackLast,
       containerAliases: labSettings?.containerAliases || {},
+      defaultReportHeading: labSettings?.defaultReportHeading?.trim() || "Blood Test",
       referredDoctorDegree,
       _timing: timing,
     });
@@ -1399,12 +1455,13 @@ exports.downloadReportHTML = async (req, res) => {
 
     const includeHeaderFooter = req.query.header !== 'false' && req.query.withHeader !== 'false';
     const [labSettings, referredDoctorDegree] = await Promise.all([
-      Settings.findOne().select("containerAliases").lean(),
+      Settings.findOne().select("containerAliases defaultReportHeading").lean(),
       resolveReferredDoctorDegree(registration.referredBy),
     ]);
     const html = buildPathologyReportHTML(registration, {
       includeHeaderFooter,
       containerAliases: labSettings?.containerAliases || {},
+      defaultReportHeading: labSettings?.defaultReportHeading?.trim() || "Blood Test",
       referredDoctorDegree,
     });
 
