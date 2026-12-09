@@ -990,7 +990,7 @@ function buildPathologyReportHTML(record, options = {}) {
                 z-index: 1;
                 display: flex;
                 flex-direction: column;
-                justify-content: space-between;
+                justify-content: flex-start;
                 padding: 0 17mm;
             }
             ${PATIENT_INFO_TABLE_CSS}
@@ -1132,10 +1132,12 @@ function buildPathologyReportHTML(record, options = {}) {
                 font-style: italic;
                 margin-bottom: 10px;
             }
-            /* Signature Block — Bottom Right Aligned */
+            /* Signature Block — Under Note, Right Aligned (bounded above footer) */
             .report-bottom-block {
-                margin-top: auto;
-                padding-top: 8px;
+                margin-top: 8px;
+                margin-right: -2mm;
+                margin-bottom: 4px;
+                padding-top: 4px;
                 display: flex;
                 flex-direction: column;
                 align-items: flex-end;
@@ -1169,6 +1171,7 @@ function buildPathologyReportHTML(record, options = {}) {
                 max-width: 145px;
                 object-fit: contain;
                 display: block;
+                margin-right: -2px;
                 transform: rotate(2deg);
                 transform-origin: center right;
             }
@@ -1190,14 +1193,6 @@ function buildPathologyReportHTML(record, options = {}) {
                 font-size: 10.5px;
                 color: #64748b;
                 font-weight: 500;
-            }
-            .page-number {
-                font-size: 9px;
-                color: #94a3b8;
-                font-weight: 600;
-                text-align: right;
-                margin-top: auto;
-                margin-bottom: 4px;
             }
         </style>
     </head>
@@ -1265,9 +1260,9 @@ function buildPathologyReportHTML(record, options = {}) {
                             ${renderPatientInfoTable(record, { sampleTypeText, patientAge, patientGender, sampleDrawnByText, sampleDateText, reportDateText }, null, options.referredDoctorDegree || record.referredDoctorDegree || "")}
 
                             ${(() => {
-                                const sections = [];
-                                let pendingSingleRows = [];
-                                const tableHead = `
+                const sections = [];
+                let pendingSingleRows = [];
+                const tableHead = `
                                     <thead>
                                         <tr>
                                             <th style="width: 36%;">Test Name</th>
@@ -1276,9 +1271,9 @@ function buildPathologyReportHTML(record, options = {}) {
                                         </tr>
                                     </thead>`;
 
-                                const flushSingles = (withDivider) => {
-                                    if (pendingSingleRows.length === 0) return;
-                                    sections.push(`
+                const flushSingles = (withDivider) => {
+                    if (pendingSingleRows.length === 0) return;
+                    sections.push(`
                                         <div class="test-subheading"${!withDivider ? ' style="margin-top: 10px;"' : ''}>${escapeHeadingHtml(defaultReportHeading)}</div>
                                         <table class="results-table">
                                             ${tableHead}
@@ -1287,22 +1282,22 @@ function buildPathologyReportHTML(record, options = {}) {
                                             </tbody>
                                         </table>
                                     `);
-                                    pendingSingleRows = [];
-                                };
+                    pendingSingleRows = [];
+                };
 
-                                items.forEach((item) => {
-                                    const itemObj = item.toObject ? item.toObject() : item;
-                                    const rawItemName = itemObj.testName ? String(itemObj.testName).trim() : "";
-                                    const resolvedTestHeading = (rawItemName && rawItemName !== "-") ? rawItemName : defaultReportHeading;
-                                    if (itemObj._noteOnlyChunk) {
-                                        flushSingles(sections.length === 0);
-                                        sections.push(`
+                items.forEach((item) => {
+                    const itemObj = item.toObject ? item.toObject() : item;
+                    const rawItemName = itemObj.testName ? String(itemObj.testName).trim() : "";
+                    const resolvedTestHeading = (rawItemName && rawItemName !== "-") ? rawItemName : defaultReportHeading;
+                    if (itemObj._noteOnlyChunk) {
+                        flushSingles(sections.length === 0);
+                        sections.push(`
                                             <div class="test-note-cont-heading"${sections.length > 0 ? ' style="margin-top: 8px;"' : ''}>${escapeHeadingHtml(resolvedTestHeading)} — Note${itemObj._noteContIndex > 0 ? " (Cont.)" : ""}</div>
                                             <div class="test-report-note-box">${formatReportNoteHtml(itemObj.reportNote)}</div>
                                         `);
-                                    } else if (isMultiParameterTest(itemObj)) {
-                                        flushSingles(sections.length === 0);
-                                        sections.push(`
+                    } else if (isMultiParameterTest(itemObj)) {
+                        flushSingles(sections.length === 0);
+                        sections.push(`
                                             <div class="test-subheading"${sections.length > 0 ? ' style="margin-top: 10px;"' : ''}>${escapeHeadingHtml(resolvedTestHeading)}</div>
                                             <table class="results-table">
                                                 ${tableHead}
@@ -1312,17 +1307,17 @@ function buildPathologyReportHTML(record, options = {}) {
                                             </table>
                                             ${itemObj.reportNote ? `<div class="test-report-note-box">${formatReportNoteHtml(itemObj.reportNote)}</div>` : ""}
                                         `);
-                                    } else {
-                                        pendingSingleRows.push(itemObj);
-                                        if (itemObj.reportNote) {
-                                            flushSingles(sections.length === 0);
-                                            sections.push(`<div class="test-report-note-box">${formatReportNoteHtml(itemObj.reportNote)}</div>`);
-                                        }
-                                    }
-                                });
-                                flushSingles(sections.length === 0);
-                                return sections.join("");
-                            })()}
+                    } else {
+                        pendingSingleRows.push(itemObj);
+                        if (itemObj.reportNote) {
+                            flushSingles(sections.length === 0);
+                            sections.push(`<div class="test-report-note-box">${formatReportNoteHtml(itemObj.reportNote)}</div>`);
+                        }
+                    }
+                });
+                flushSingles(sections.length === 0);
+                return sections.join("");
+            })()}
                             <div class="test-method-line${hasSpecialNotes ? ' has-special-note' : ''}">Test Method :- ${methodText}</div>
                             ${hasSpecialNotes ? `
                             <div class="special-note-line">
@@ -1357,8 +1352,6 @@ function buildPathologyReportHTML(record, options = {}) {
                                 <div class="sig-details">Dr. Ravi Kumar Manyam, Ph.D</div>
                                 <div class="sig-role">Biochemist</div>
                             </div>
-
-                            <div class="page-number">Page ${pageIndex + 1} of ${totalReportPages}</div>
                         </div>
                     </div>
 
