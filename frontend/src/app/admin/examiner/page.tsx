@@ -227,13 +227,17 @@ export default function ExaminerDashboard() {
                 headers: { "Authorization": `Bearer ${token}` }
             });
             const data = await res.json();
-            if (data.success && Array.isArray(data.data) && data.data.length > 0) {
+            if (data.success && Array.isArray(data.data)) {
                 const formatted = data.data.map((r: any) => ({
                     ...r,
                     authorizationStatus: r.authorizationStatus || "PENDING"
                 }));
                 setRegistrations(formatted);
-                localStorage.setItem("medoraa_shared_registrations", JSON.stringify(formatted));
+                if (formatted.length > 0) {
+                    localStorage.setItem("medoraa_shared_registrations", JSON.stringify(formatted));
+                } else {
+                    localStorage.removeItem("medoraa_shared_registrations");
+                }
             } else {
                 const cached = localStorage.getItem("medoraa_shared_registrations");
                 if (cached) {
@@ -243,7 +247,7 @@ export default function ExaminerDashboard() {
                         setRegistrations(demoWorklist);
                     }
                 } else {
-                    setRegistrations(demoWorklist);
+                    setRegistrations([]);
                 }
             }
         } catch (err) {
@@ -283,6 +287,21 @@ export default function ExaminerDashboard() {
         }
         fetchRegistrations();
         fetchAvailableSamples();
+        const handleStorageSync = (ev: StorageEvent) => {
+            if (ev.key === "medoraa_shared_registrations") {
+                if (!ev.newValue) {
+                    setRegistrations([]);
+                    setSelectedRecord(null);
+                } else {
+                    try {
+                        const parsed = JSON.parse(ev.newValue);
+                        if (Array.isArray(parsed)) setRegistrations(parsed);
+                    } catch {}
+                }
+            }
+        };
+        window.addEventListener("storage", handleStorageSync);
+        return () => window.removeEventListener("storage", handleStorageSync);
     }, []);
 
     const fetchAvailableSamples = async () => {
@@ -1038,7 +1057,7 @@ export default function ExaminerDashboard() {
         const currentDue = Math.max(0, Math.round((billingTotalAmount - billingPaidAmount) * 100) / 100);
 
         return (
-            <div className="space-y-6 font-sans animate-in fade-in duration-300">
+            <div className="space-y-6 font-sans animate-in fade-in duration-300 w-full min-w-0">
                 {/* UNIFIED CLASSIC HEADER TOOLBAR & PATIENT PROFILE BAR (SHARP EDGES) */}
                 <div className="bg-white p-4 border border-slate-200 shadow-sm sticky top-0 z-30 space-y-3">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1249,7 +1268,7 @@ export default function ExaminerDashboard() {
                 </div>
 
                 {/* Main Parameter Entry Table & Financial Due Sync */}
-                <div className="bg-white border border-slate-200 p-6 shadow-sm space-y-4">
+                <div className="bg-white border border-slate-200 p-6 shadow-sm space-y-4 w-full min-w-0">
                     {/* Financial & Due Balance Summary Bar */}
                     <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-4">
                         <div className="flex flex-wrap items-center gap-4 sm:gap-6">
@@ -1314,7 +1333,7 @@ export default function ExaminerDashboard() {
                                 Test Parameter & Result Entry Table
                             </h2>
                             <p className="text-slate-500 text-xs font-semibold mt-0.5">
-                                Click the <span className="font-bold text-indigo-600">"V" icon</span> to view and enter parameters for that test. Type test name for autocomplete search.
+                                Click the <span className="font-bold text-indigo-600">"V" icon</span> to view and enter parameters for that test.
                             </p>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1329,15 +1348,15 @@ export default function ExaminerDashboard() {
                         </div>
                     </div>
 
-                    <div className="border border-slate-200 overflow-visible shadow-sm">
-                        <table className="w-full text-left border-collapse font-sans">
+                    <div className="border border-slate-200 overflow-x-auto shadow-sm w-full">
+                        <table className="w-full table-fixed text-left border-collapse font-sans min-w-[720px]">
                             <thead>
                                 <tr className="bg-slate-100/90 border-b border-slate-200 font-black text-slate-700 text-xs uppercase tracking-wider">
                                     <th className="py-3 px-3 w-14 text-center">V</th>
-                                    <th className="py-3 px-4 w-[32%]">Test Parameter Name</th>
-                                    <th className="py-3 px-4 w-[16%]">Category & Price</th>
-                                    <th className="py-3 px-4 w-[28%]">Observation / Formula Summary</th>
-                                    <th className="py-3 px-3 w-[12%] text-center">Status</th>
+                                    <th className="py-3 px-4 w-[28%]">Test Parameter Name</th>
+                                    <th className="py-3 px-4 w-[16%]">Category &amp; Price</th>
+                                    <th className="py-3 px-4 w-[32%]">Observation / Formula Summary</th>
+                                    <th className="py-3 px-3 w-[14%] text-center">Status</th>
                                     <th className="py-3 px-3 w-14 text-center">Action</th>
                                 </tr>
                             </thead>
@@ -1350,8 +1369,6 @@ export default function ExaminerDashboard() {
                                     const isCalculating = Boolean(testId && calculatingTests[testId]);
                                     const calcError = testId ? calculationErrors[testId] : null;
                                     const isExpanded = expandedTestIndex === idx;
-                                    const isSearchOpen = activeSearchIndex === idx;
-                                    const filteredSamples = getFilteredSamples(item.testName);
 
                                     return (
                                         <React.Fragment key={idx}>
@@ -1380,123 +1397,27 @@ export default function ExaminerDashboard() {
                                                     </button>
                                                 </td>
 
-                                                {/* Test Name Input & Autocomplete Dropdown */}
-                                                <td className="py-3 px-4 relative align-middle">
-                                                    <div className="relative">
-                                                        <input
-                                                            type="text"
-                                                            placeholder="Type test name (e.g. Lipid, Glucose, CBC)..."
-                                                            value={item.testName || ""}
-                                                            onChange={(e) => handleTestNameChange(idx, e.target.value)}
-                                                            onFocus={() => {
-                                                                setActiveSearchIndex(idx);
-                                                                if (availableSamples.length === 0) {
-                                                                    fetchAvailableSamples();
-                                                                }
-                                                            }}
-                                                            onKeyDown={(e) => {
-                                                                if (e.key === "Enter" && filteredSamples.length > 0) {
-                                                                    e.preventDefault();
-                                                                    handleSelectSample(idx, filteredSamples[0]);
-                                                                }
-                                                            }}
-                                                            className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 shadow-xs"
-                                                        />
-
-                                                        {/* Autocomplete Dropdown */}
-                                                        {isSearchOpen && (
-                                                            <div className="absolute left-0 top-full mt-1 w-80 max-h-60 overflow-y-auto bg-white border border-slate-300 shadow-2xl rounded-lg z-50 divide-y divide-slate-100">
-                                                                <div className="p-2 bg-slate-100/80 flex items-center justify-between text-[10px] font-black text-slate-500 uppercase tracking-wider sticky top-0">
-                                                                    <span>Select Lab Test ({filteredSamples.length})</span>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => setActiveSearchIndex(null)}
-                                                                        className="text-slate-400 hover:text-slate-700 font-bold px-1"
-                                                                    >
-                                                                        ✕
-                                                                    </button>
-                                                                </div>
-
-                                                                {filteredSamples.length === 0 ? (
-                                                                    <div className="p-3 text-xs text-slate-500 text-center font-medium">
-                                                                        <div>No tests found matching "{item.testName}"</div>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => handleTestNameChange(idx, "")}
-                                                                            className="mt-2 px-2.5 py-1 text-[11px] font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded cursor-pointer"
-                                                                        >
-                                                                            Clear to browse all tests
-                                                                        </button>
-                                                                    </div>
-                                                                ) : (
-                                                                    filteredSamples.map((sample) => {
-                                                                        const samplePrice = parsePrice(sample.patientPrice);
-                                                                        const typed = (item.testName || "").trim().toLowerCase();
-                                                                        const sName = getSampleTestName(sample);
-                                                                        const isPrefixMatch = typed && sName.toLowerCase().startsWith(typed);
-
-                                                                        return (
-                                                                            <button
-                                                                                key={sample._id}
-                                                                                type="button"
-                                                                                onClick={() => handleSelectSample(idx, sample)}
-                                                                                className="w-full text-left p-2.5 hover:bg-indigo-50/80 transition-colors flex items-center justify-between gap-2 cursor-pointer group"
-                                                                            >
-                                                                                <div className="min-w-0">
-                                                                                    <div className="text-xs font-bold text-slate-900 group-hover:text-indigo-700 truncate">
-                                                                                        {isPrefixMatch ? (
-                                                                                            <span>
-                                                                                                <strong className="text-indigo-600 underline decoration-indigo-400">
-                                                                                                    {sName.substring(0, typed.length)}
-                                                                                                </strong>
-                                                                                                {sName.substring(typed.length)}
-                                                                                            </span>
-                                                                                        ) : (
-                                                                                            sName
-                                                                                        )}
-                                                                                    </div>
-                                                                                    <div className="text-[10px] text-slate-500 font-medium truncate flex items-center gap-1.5 mt-0.5">
-                                                                                        {sample.organ && sample.organ !== "-" && (
-                                                                                            <span className="text-slate-600 font-bold">{sample.organ}</span>
-                                                                                        )}
-                                                                                        {sample.organ && sample.organ !== "-" && sample.category && sample.category !== "-" && (
-                                                                                            <span className="text-slate-300">•</span>
-                                                                                        )}
-                                                                                        {sample.category && sample.category !== "-" && (
-                                                                                            <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 text-slate-600 rounded text-[9px] font-black uppercase">
-                                                                                                {sample.category}
-                                                                                            </span>
-                                                                                        )}
-                                                                                    </div>
-                                                                                </div>
-                                                                                <div className="text-right shrink-0">
-                                                                                    <span className="text-xs font-black font-mono text-indigo-600">
-                                                                                        ₹{samplePrice.toFixed(2)}
-                                                                                    </span>
-                                                                                </div>
-                                                                            </button>
-                                                                        );
-                                                                    })
-                                                                )}
-                                                            </div>
-                                                        )}
+                                                {/* Test Name (Read-only) */}
+                                                <td className="py-3 px-4 align-middle break-words">
+                                                    <div className="text-xs font-black text-slate-900 break-words">
+                                                        {item.testName || "Diagnostic Parameter"}
                                                     </div>
                                                 </td>
 
                                                 {/* Category & Price */}
-                                                <td className="py-3 px-4 align-middle">
+                                                <td className="py-3 px-4 align-middle break-words">
                                                     <div className="text-xs font-bold text-slate-800">
                                                         ₹{(item.patientPrice || 0).toFixed(2)}
                                                     </div>
-                                                    <div className="text-[10px] text-slate-400 font-medium">
+                                                    <div className="text-[10px] text-slate-400 font-medium break-words">
                                                         {item.category || (item.testName ? "Diagnostic" : "—")}
                                                     </div>
                                                 </td>
 
                                                 {/* Observed / Calculated Summary */}
-                                                <td className="py-3 px-4 align-middle">
+                                                <td className="py-3 px-4 align-middle max-w-0 overflow-hidden">
                                                     {item.resultValue && String(item.resultValue).trim() !== "" ? (
-                                                        <div className="text-xs font-black text-slate-900 truncate" title={item.resultValue}>
+                                                        <div className="text-xs font-black text-slate-900 truncate w-full" title={item.resultValue}>
                                                             {item.resultValue}
                                                             {item.unit && !item.resultValue.includes(item.unit) ? ` ${item.unit}` : ""}
                                                         </div>

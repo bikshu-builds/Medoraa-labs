@@ -870,6 +870,9 @@ const PatientRegistrationForm: React.FC = () => {
       });
       const data = await res.json();
       if (data.success) {
+        try {
+          localStorage.removeItem("medoraa_shared_registrations");
+        } catch {}
         alert(data.message || "All patient registrations deleted successfully.");
         fetchRegistrations();
         fetchNextPatientId();
@@ -904,6 +907,18 @@ const PatientRegistrationForm: React.FC = () => {
       });
       const data = await res.json();
       if (data.success) {
+        try {
+          const cached = localStorage.getItem("medoraa_shared_registrations");
+          if (cached) {
+            const parsed = JSON.parse(cached);
+            if (Array.isArray(parsed)) {
+              localStorage.setItem(
+                "medoraa_shared_registrations",
+                JSON.stringify(parsed.filter((r: any) => r._id !== id)),
+              );
+            }
+          }
+        } catch {}
         fetchRegistrations();
         fetchNextPatientId();
       } else {

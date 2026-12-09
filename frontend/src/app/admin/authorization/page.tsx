@@ -186,13 +186,17 @@ export default function AuthorizationDashboard() {
                 headers: { "Authorization": `Bearer ${token}` }
             });
             const data = await res.json();
-            if (data.success && Array.isArray(data.data) && data.data.length > 0) {
+            if (data.success && Array.isArray(data.data)) {
                 const formatted = data.data.map((r: any) => ({
                     ...r,
                     authorizationStatus: r.authorizationStatus || "PENDING"
                 }));
                 setRegistrations(formatted);
-                localStorage.setItem("medoraa_shared_registrations", JSON.stringify(formatted));
+                if (formatted.length > 0) {
+                    localStorage.setItem("medoraa_shared_registrations", JSON.stringify(formatted));
+                } else {
+                    localStorage.removeItem("medoraa_shared_registrations");
+                }
             } else {
                 const cached = localStorage.getItem("medoraa_shared_registrations");
                 if (cached) {
@@ -202,7 +206,7 @@ export default function AuthorizationDashboard() {
                         setRegistrations(demoWorklist);
                     }
                 } else {
-                    setRegistrations(demoWorklist);
+                    setRegistrations([]);
                 }
             }
         } catch (err) {
@@ -255,6 +259,21 @@ export default function AuthorizationDashboard() {
             }
         };
         loadReferralSources();
+        const handleStorageSync = (ev: StorageEvent) => {
+            if (ev.key === "medoraa_shared_registrations") {
+                if (!ev.newValue) {
+                    setRegistrations([]);
+                    setSelectedRecord(null);
+                } else {
+                    try {
+                        const parsed = JSON.parse(ev.newValue);
+                        if (Array.isArray(parsed)) setRegistrations(parsed);
+                    } catch {}
+                }
+            }
+        };
+        window.addEventListener("storage", handleStorageSync);
+        return () => window.removeEventListener("storage", handleStorageSync);
     }, []);
 
     useEffect(() => {
