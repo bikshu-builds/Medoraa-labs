@@ -582,7 +582,13 @@ exports.updateRegistrationAuthorization = async (req, res) => {
       gender,
       mobileNumber,
       address,
+      location,
       referredBy,
+      sampleDrawnBy,
+      sampleReceived,
+      registrationDate,
+      registrationTime,
+      registrationNumber,
       tests,
       subtotal,
       discount,
@@ -611,7 +617,19 @@ exports.updateRegistrationAuthorization = async (req, res) => {
     if (gender !== undefined) updateData.gender = gender;
     if (mobileNumber !== undefined) updateData.mobileNumber = mobileNumber;
     if (address !== undefined) updateData.address = address;
+    if (location !== undefined) updateData.location = location;
     if (referredBy !== undefined) updateData.referredBy = referredBy;
+    if (sampleDrawnBy !== undefined) updateData.sampleDrawnBy = sampleDrawnBy;
+    if (sampleReceived !== undefined) updateData.sampleReceived = sampleReceived;
+    if (registrationDate !== undefined && String(registrationDate).trim() !== "") {
+      updateData.registrationDate = resolveRegistrationDateTime(registrationDate, null).dateStr;
+    }
+    if (registrationTime !== undefined && String(registrationTime).trim() !== "") {
+      updateData.registrationTime = resolveRegistrationDateTime(null, registrationTime).timeStr;
+    }
+    if (registrationNumber !== undefined && String(registrationNumber).trim() !== "") {
+      updateData.registrationNumber = String(registrationNumber).trim();
+    }
 
     if (Array.isArray(tests)) updateData.tests = tests;
     if (subtotal !== undefined) updateData.subtotal = Number(subtotal);
@@ -761,7 +779,13 @@ exports.updateRegistrationDemographics = async (req, res) => {
       gender,
       mobileNumber,
       address,
+      location,
       referredBy,
+      sampleDrawnBy,
+      sampleReceived,
+      registrationDate,
+      registrationTime,
+      registrationNumber,
     } = req.body;
 
     const updateData = {};
@@ -770,7 +794,27 @@ exports.updateRegistrationDemographics = async (req, res) => {
     if (gender !== undefined) updateData.gender = gender;
     if (mobileNumber !== undefined) updateData.mobileNumber = String(mobileNumber).trim();
     if (address !== undefined) updateData.address = String(address).trim();
+    if (location !== undefined && typeof location === "object") {
+      updateData.location = {
+        state: String(location.state || "").trim(),
+        district: String(location.district || "").trim(),
+        city: String(location.city || "").trim(),
+      };
+    }
     if (referredBy !== undefined) updateData.referredBy = String(referredBy).trim() || "Self";
+    if (sampleDrawnBy !== undefined) updateData.sampleDrawnBy = String(sampleDrawnBy || "").trim();
+    if (sampleReceived !== undefined && typeof sampleReceived === "object") {
+      updateData.sampleReceived = sampleReceived;
+    }
+    if (registrationDate !== undefined && String(registrationDate).trim() !== "") {
+      updateData.registrationDate = resolveRegistrationDateTime(registrationDate, null).dateStr;
+    }
+    if (registrationTime !== undefined && String(registrationTime).trim() !== "") {
+      updateData.registrationTime = resolveRegistrationDateTime(null, registrationTime).timeStr;
+    }
+    if (registrationNumber !== undefined && String(registrationNumber).trim() !== "") {
+      updateData.registrationNumber = String(registrationNumber).trim();
+    }
 
     const registration = await PatientRegistration.findByIdAndUpdate(
       req.params.id,

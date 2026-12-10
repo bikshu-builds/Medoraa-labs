@@ -89,7 +89,9 @@ interface PatientTestRecord {
     gender: string;
     mobileNumber: string;
     address?: string;
+    location?: { state?: string; district?: string; city?: string };
     referredBy: string;
+    sampleDrawnBy?: string;
     registrationDate: string;
     registrationTime: string;
     sampleReceived?: any;
@@ -125,16 +127,31 @@ export default function AuthorizationDashboard() {
     const [isSavingPatient, setIsSavingPatient] = useState(false);
     const [doctorsList, setDoctorsList] = useState<any[]>([]);
     const [hospitalsList, setHospitalsList] = useState<any[]>([]);
+    const [staffList, setStaffList] = useState<any[]>([]);
     const [referralHospitalFilter, setReferralHospitalFilter] = useState("");
     const [useCustomReferral, setUseCustomReferral] = useState(false);
+    const [useCustomSampleDrawnBy, setUseCustomSampleDrawnBy] = useState(false);
     const [patientForm, setPatientForm] = useState({
+        registrationNumber: "",
+        registrationDate: "",
+        registrationTime: "",
         patientName: "",
         ageValue: "",
         ageType: "Years",
         gender: "Male",
         mobileNumber: "",
         address: "",
-        referredBy: ""
+        state: "",
+        district: "",
+        city: "",
+        referredBy: "",
+        sampleDrawnBy: "",
+        receivedThrough: "None",
+        courierCompanyName: "",
+        courierTrackingNumber: "",
+        courierArrivalDate: "",
+        courierArrivalTime: "",
+        courierRemarks: ""
     });
 
 
@@ -239,20 +256,26 @@ export default function AuthorizationDashboard() {
         const loadReferralSources = async () => {
             try {
                 const token = localStorage.getItem("adminToken");
-                const [docRes, hospRes] = await Promise.all([
+                const [docRes, hospRes, staffRes] = await Promise.all([
                     fetch(getApiUrl("/api/admin/doctors"), {
                         headers: { "Authorization": `Bearer ${token}` }
                     }),
                     fetch(getApiUrl("/api/admin/hospitals"), {
                         headers: { "Authorization": `Bearer ${token}` }
+                    }),
+                    fetch(getApiUrl("/api/admin/admins"), {
+                        headers: { "Authorization": `Bearer ${token}` }
                     })
                 ]);
-                const [docJson, hospJson] = await Promise.all([docRes.json(), hospRes.json()]);
+                const [docJson, hospJson, staffJson] = await Promise.all([docRes.json(), hospRes.json(), staffRes.json()]);
                 if (docJson.success && Array.isArray(docJson.data)) {
                     setDoctorsList(docJson.data.filter((d: any) => d.isActive !== false));
                 }
                 if (hospJson.success && Array.isArray(hospJson.data)) {
                     setHospitalsList(hospJson.data);
+                }
+                if (staffJson.success && Array.isArray(staffJson.data)) {
+                    setStaffList(staffJson.data);
                 }
             } catch (err) {
                 console.error("Failed to fetch doctors/hospitals for authorization desk:", err);
@@ -287,17 +310,56 @@ export default function AuthorizationDashboard() {
                 aVal = String(selectedRecord.age || "");
             }
 
+            const toHtmlDate = (raw: string) => {
+                const s = String(raw || "").trim();
+                if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+                const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+                if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+                return "";
+            };
+            const toHtmlTime = (raw: string) => {
+                const s = String(raw || "").trim();
+                const m12 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$/i);
+                if (m12) {
+                    let h = Number(m12[1]);
+                    const ap = m12[4].toUpperCase();
+                    if (ap === "PM" && h < 12) h += 12;
+                    if (ap === "AM" && h === 12) h = 0;
+                    return `${String(h).padStart(2, "0")}:${m12[2]}:${m12[3] || "00"}`;
+                }
+                const m24 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+                if (m24) return `${String(Number(m24[1])).padStart(2, "0")}:${m24[2]}:${m24[3] || "00"}`;
+                return "";
+            };
+
+            const sr = selectedRecord.sampleReceived || {};
+            const rt = sr.receivedThrough === "Courier" ? "Courier" : "None";
+
             setPatientForm({
+                registrationNumber: selectedRecord.registrationNumber || "",
+                registrationDate: toHtmlDate(selectedRecord.registrationDate || ""),
+                registrationTime: toHtmlTime(selectedRecord.registrationTime || ""),
                 patientName: selectedRecord.patientName || "",
                 ageValue: aVal,
                 ageType: aType,
                 gender: selectedRecord.gender || "Male",
                 mobileNumber: selectedRecord.mobileNumber || "",
                 address: selectedRecord.address || "",
-                referredBy: selectedRecord.referredBy || "Self"
+                state: selectedRecord.location?.state || "",
+                district: selectedRecord.location?.district || "",
+                city: selectedRecord.location?.city || "",
+                referredBy: selectedRecord.referredBy || "Self",
+                sampleDrawnBy: selectedRecord.sampleDrawnBy || "",
+                receivedThrough: rt,
+                courierCompanyName: sr.courier?.companyName || "",
+                courierTrackingNumber: sr.courier?.trackingNumber || "",
+                courierArrivalDate: sr.courier?.arrivalDate || "",
+                courierArrivalTime: sr.courier?.arrivalTime || "",
+                courierRemarks: sr.courier?.remarks || ""
             });
             setReferralHospitalFilter("");
             setUseCustomReferral(false);
+            setUseCustomSampleDrawnBy(false);
             setIsEditingPatient(false);
 
             // Fetch dynamic test configurations & formulas for this patient's tests
@@ -680,16 +742,42 @@ export default function AuthorizationDashboard() {
         });
     };
 
+    const buildSampleReceivedPayload = () => {
+        if (patientForm.receivedThrough === "Courier") {
+            return {
+                receivedThrough: "Courier",
+                courier: {
+                    companyName: patientForm.courierCompanyName.trim(),
+                    trackingNumber: patientForm.courierTrackingNumber.trim(),
+                    arrivalDate: patientForm.courierArrivalDate,
+                    arrivalTime: patientForm.courierArrivalTime,
+                    remarks: patientForm.courierRemarks.trim()
+                }
+            };
+        }
+        return { receivedThrough: "None" };
+    };
+
     const handleApplyPatientChanges = async () => {
         if (!selectedRecord) return;
         const updatedAge = { value: Number(patientForm.ageValue) || 0, type: patientForm.ageType };
         const finalReferredBy = (patientForm.referredBy || "").trim() || "Self";
         const updatedFields = {
+            registrationNumber: patientForm.registrationNumber.trim() || selectedRecord.registrationNumber,
+            registrationDate: patientForm.registrationDate || selectedRecord.registrationDate,
+            registrationTime: patientForm.registrationTime || selectedRecord.registrationTime,
             patientName: patientForm.patientName,
             age: updatedAge,
             gender: patientForm.gender,
             mobileNumber: patientForm.mobileNumber,
-            referredBy: finalReferredBy
+            location: {
+                state: patientForm.state.trim(),
+                district: patientForm.district.trim(),
+                city: patientForm.city.trim()
+            },
+            referredBy: finalReferredBy,
+            sampleDrawnBy: patientForm.sampleDrawnBy.trim(),
+            sampleReceived: buildSampleReceivedPayload()
         };
 
         if (selectedRecord._id && selectedRecord._id !== "demo-1" && selectedRecord._id !== "demo-2") {
@@ -706,7 +794,7 @@ export default function AuthorizationDashboard() {
                 });
                 const data = await res.json();
                 if (!data.success) {
-                    alert(data.message || "Failed to save patient & referral changes");
+                    alert(data.message || "Failed to save patient & registration changes");
                     setIsSavingPatient(false);
                     return;
                 }
@@ -717,11 +805,11 @@ export default function AuthorizationDashboard() {
                 const nextList = registrations.map((item) => item._id === selectedRecord._id ? savedRec : item);
                 setRegistrations(nextList);
                 localStorage.setItem("medoraa_shared_registrations", JSON.stringify(nextList));
-                setSuccessMessage("Patient & referral details saved and synced!");
+                setSuccessMessage("Patient, referral & registration details saved and synced!");
                 setTimeout(() => setSuccessMessage(""), 2500);
             } catch (err) {
                 console.error("Failed to save patient demographics:", err);
-                alert("Network error while saving patient & referral details");
+                alert("Network error while saving patient & registration details");
                 setIsSavingPatient(false);
                 return;
             } finally {
@@ -813,12 +901,22 @@ export default function AuthorizationDashboard() {
             const combinedTestResults = [...editableResults, ...pendingTests];
 
             const payload = {
+                registrationNumber: patientForm.registrationNumber.trim() || selectedRecord?.registrationNumber,
+                registrationDate: patientForm.registrationDate || selectedRecord?.registrationDate,
+                registrationTime: patientForm.registrationTime || selectedRecord?.registrationTime,
                 patientName: patientForm.patientName,
                 age: { value: Number(patientForm.ageValue) || 0, type: patientForm.ageType },
                 gender: patientForm.gender,
                 mobileNumber: patientForm.mobileNumber,
                 address: patientForm.address,
+                location: {
+                    state: patientForm.state.trim(),
+                    district: patientForm.district.trim(),
+                    city: patientForm.city.trim()
+                },
                 referredBy: (patientForm.referredBy || "").trim() || "Self",
+                sampleDrawnBy: patientForm.sampleDrawnBy.trim(),
+                sampleReceived: buildSampleReceivedPayload(),
                 testResults: combinedTestResults,
                 authorizationStatus: newStatus,
                 notes: remark !== undefined ? remark : pathologistNotes,
@@ -1046,12 +1144,20 @@ export default function AuthorizationDashboard() {
                                 onClick={() => {
                                     setReportModalRecord({
                                         ...selectedRecord,
+                                        registrationNumber: patientForm.registrationNumber.trim() || selectedRecord.registrationNumber,
                                         patientName: patientForm.patientName,
                                         age: { value: Number(patientForm.ageValue) || 0, type: patientForm.ageType },
                                         gender: patientForm.gender,
                                         mobileNumber: patientForm.mobileNumber,
                                         address: patientForm.address,
+                                        location: {
+                                            state: patientForm.state.trim(),
+                                            district: patientForm.district.trim(),
+                                            city: patientForm.city.trim()
+                                        },
                                         referredBy: (patientForm.referredBy || "").trim() || "Self",
+                                        sampleDrawnBy: patientForm.sampleDrawnBy.trim(),
+                                        sampleReceived: buildSampleReceivedPayload(),
                                         testResults: editableResults,
                                         notes: pathologistNotes
                                     });
@@ -1107,7 +1213,7 @@ export default function AuthorizationDashboard() {
                         <div className="mt-3 pt-3 border-t border-slate-200 bg-slate-50/80 p-3.5 border border-slate-200 space-y-3 animate-in fade-in">
                             <div className="flex items-center justify-between">
                                 <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                                    <Pencil className="w-3.5 h-3.5 text-amber-600" /> Edit Patient Demographics
+                                    <Pencil className="w-3.5 h-3.5 text-amber-600" /> Edit Patient &amp; Registration Details
                                 </h3>
                                 <button
                                     type="button"
@@ -1117,6 +1223,40 @@ export default function AuthorizationDashboard() {
                                     Cancel
                                 </button>
                             </div>
+
+                            {/* Registration Info Row: Reg No, Date, Time */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Patient ID / Reg No.</label>
+                                    <input
+                                        type="text"
+                                        value={patientForm.registrationNumber}
+                                        onChange={(e) => setPatientForm({ ...patientForm, registrationNumber: e.target.value })}
+                                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-mono font-bold text-blue-700 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none uppercase"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Registration Date</label>
+                                    <input
+                                        type="date"
+                                        value={patientForm.registrationDate}
+                                        onChange={(e) => setPatientForm({ ...patientForm, registrationDate: e.target.value })}
+                                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Registration Time</label>
+                                    <input
+                                        type="time"
+                                        step={1}
+                                        value={patientForm.registrationTime}
+                                        onChange={(e) => setPatientForm({ ...patientForm, registrationTime: e.target.value })}
+                                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Demographics Row: Patient Name, Age, Unit, Gender, Mobile */}
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                                 <div>
                                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Patient Name</label>
@@ -1166,13 +1306,49 @@ export default function AuthorizationDashboard() {
                                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Mobile Contact</label>
                                     <input
                                         type="text"
+                                        maxLength={10}
                                         value={patientForm.mobileNumber}
-                                        onChange={(e) => setPatientForm({ ...patientForm, mobileNumber: e.target.value })}
+                                        onChange={(e) => setPatientForm({ ...patientForm, mobileNumber: e.target.value.replace(/\D/g, "") })}
                                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
                                     />
                                 </div>
                             </div>
-                            {/* Referral Module Information */}
+
+                            {/* Location Row: State, District, City */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">State</label>
+                                    <input
+                                        type="text"
+                                        placeholder="Enter State"
+                                        value={patientForm.state}
+                                        onChange={(e) => setPatientForm({ ...patientForm, state: e.target.value })}
+                                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">District</label>
+                                    <input
+                                        type="text"
+                                        placeholder="Enter District"
+                                        value={patientForm.district}
+                                        onChange={(e) => setPatientForm({ ...patientForm, district: e.target.value })}
+                                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">City / Area</label>
+                                    <input
+                                        type="text"
+                                        placeholder="Enter City / Area"
+                                        value={patientForm.city}
+                                        onChange={(e) => setPatientForm({ ...patientForm, city: e.target.value })}
+                                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Referral Module & Sample Drawn By Information */}
                             {(() => {
                                 const hospitalNames = Array.from(
                                     new Set(hospitalsList.map((h: any) => h.hospitalName).filter(Boolean))
@@ -1216,64 +1392,211 @@ export default function AuthorizationDashboard() {
                                 const isKnownOption = !useCustomReferral && refOptions.some((o) => o.value === currentRef);
                                 const dropdownVal = isKnownOption ? currentRef : "__CUSTOM__";
 
+                                const staffOptionsList = [
+                                    ...(referralHospitalFilter
+                                        ? [`Drawn at ${referralHospitalFilter}`]
+                                        : ["Drawn at Hospital / Outside Clinic"]),
+                                    ...staffList.map((s: any) => `${s.name} (${s.role || "Staff"})`)
+                                ];
+                                const currentDrawn = patientForm.sampleDrawnBy || "";
+                                const isKnownStaff = !useCustomSampleDrawnBy && (currentDrawn === "" || staffOptionsList.includes(currentDrawn));
+
                                 return (
-                                    <div className="pt-2 border-t border-slate-200/70 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                                        <div>
-                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                                                Referral Hospital (Optional Filter)
-                                            </label>
-                                            <select
-                                                value={referralHospitalFilter}
-                                                onChange={(e) => setReferralHospitalFilter(e.target.value)}
-                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
-                                            >
-                                                <option value="">All Hospitals / Direct</option>
-                                                {hospitalNames.map((hName) => (
-                                                    <option key={hName} value={hName}>{hName}</option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                                                Referred By (Doctor / Lab / Self)
-                                            </label>
-                                            <select
-                                                value={dropdownVal}
-                                                onChange={(e) => {
-                                                    const v = e.target.value;
-                                                    if (v === "__CUSTOM__") {
+                                    <div className="pt-2 border-t border-slate-200/70 space-y-2 text-xs">
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                    Referral Hospital (Optional Filter)
+                                                </label>
+                                                <select
+                                                    value={referralHospitalFilter}
+                                                    onChange={(e) => setReferralHospitalFilter(e.target.value)}
+                                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                                >
+                                                    <option value="">All Hospitals / Direct</option>
+                                                    {hospitalNames.map((hName) => (
+                                                        <option key={hName} value={hName}>{hName}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                    Referred By (Doctor / Lab / Self)
+                                                </label>
+                                                <select
+                                                    value={dropdownVal}
+                                                    onChange={(e) => {
+                                                        const v = e.target.value;
+                                                        if (v === "__CUSTOM__") {
+                                                            setUseCustomReferral(true);
+                                                        } else {
+                                                            setUseCustomReferral(false);
+                                                            setPatientForm({ ...patientForm, referredBy: v });
+                                                        }
+                                                    }}
+                                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                                >
+                                                    {refOptions.map((opt) => (
+                                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                                    ))}
+                                                    <option value="__CUSTOM__">Custom / Manual Entry</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                    {dropdownVal === "__CUSTOM__" ? "Custom Referred By *" : "Selected Referral Value"}
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={patientForm.referredBy}
+                                                    onChange={(e) => {
                                                         setUseCustomReferral(true);
-                                                    } else {
-                                                        setUseCustomReferral(false);
-                                                        setPatientForm({ ...patientForm, referredBy: v });
-                                                    }
-                                                }}
-                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
-                                            >
-                                                {refOptions.map((opt) => (
-                                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                                                ))}
-                                                <option value="__CUSTOM__">Custom / Manual Entry</option>
-                                            </select>
+                                                        setPatientForm({ ...patientForm, referredBy: e.target.value });
+                                                    }}
+                                                    placeholder="Enter doctor / referral source..."
+                                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                                />
+                                            </div>
                                         </div>
-                                        <div>
-                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
-                                                {dropdownVal === "__CUSTOM__" ? "Custom Referred By *" : "Selected Referral Value"}
-                                            </label>
-                                            <input
-                                                type="text"
-                                                value={patientForm.referredBy}
-                                                onChange={(e) => {
-                                                    setUseCustomReferral(true);
-                                                    setPatientForm({ ...patientForm, referredBy: e.target.value });
-                                                }}
-                                                placeholder="Enter doctor / referral source..."
-                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
-                                            />
+
+                                        {/* Sample Drawn By Row */}
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                    Sample Drawn By (Staff / Clinic)
+                                                </label>
+                                                <select
+                                                    value={isKnownStaff ? currentDrawn : "__CUSTOM__"}
+                                                    onChange={(e) => {
+                                                        const v = e.target.value;
+                                                        if (v === "__CUSTOM__") {
+                                                            setUseCustomSampleDrawnBy(true);
+                                                        } else {
+                                                            setUseCustomSampleDrawnBy(false);
+                                                            setPatientForm({ ...patientForm, sampleDrawnBy: v });
+                                                        }
+                                                    }}
+                                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                                >
+                                                    <option value="">-- Select Employee / Location --</option>
+                                                    {staffOptionsList.map((opt) => (
+                                                        <option key={opt} value={opt}>{opt}</option>
+                                                    ))}
+                                                    <option value="__CUSTOM__">Custom / Phlebotomist Name</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                    Custom / Selected Sample Drawn By
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={patientForm.sampleDrawnBy}
+                                                    onChange={(e) => {
+                                                        setUseCustomSampleDrawnBy(true);
+                                                        setPatientForm({ ...patientForm, sampleDrawnBy: e.target.value });
+                                                    }}
+                                                    placeholder="Enter phlebotomist or clinic name..."
+                                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                                />
+                                            </div>
                                         </div>
                                     </div>
                                 );
                             })()}
+
+                            {/* Sample Transport Details */}
+                            <div className="pt-2 border-t border-slate-200/70 space-y-2 text-xs">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                            Sample Transport / Received Through
+                                        </label>
+                                        <select
+                                            value={patientForm.receivedThrough}
+                                            onChange={(e) => {
+                                                const type = e.target.value;
+                                                setPatientForm((prev) => {
+                                                    if (type === "Courier") {
+                                                        const now = new Date();
+                                                        return {
+                                                            ...prev,
+                                                            receivedThrough: "Courier",
+                                                            courierArrivalDate: prev.courierArrivalDate || now.toISOString().split("T")[0],
+                                                            courierArrivalTime: prev.courierArrivalTime || now.toTimeString().split(" ")[0].slice(0, 5)
+                                                        };
+                                                    }
+                                                    return { ...prev, receivedThrough: "None" };
+                                                });
+                                            }}
+                                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                        >
+                                            <option value="None">Sample Draw by Medoraalab</option>
+                                            <option value="Courier">Other (Collected from Outside)</option>
+                                        </select>
+                                    </div>
+                                    {patientForm.receivedThrough === "Courier" && (
+                                        <>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                    Mode of Transport *
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={patientForm.courierCompanyName}
+                                                    onChange={(e) => setPatientForm({ ...patientForm, courierCompanyName: e.target.value })}
+                                                    placeholder="e.g. Courier, Employee, Person, Bus..."
+                                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                                                    Docket Number / Tracking ID
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={patientForm.courierTrackingNumber}
+                                                    onChange={(e) => setPatientForm({ ...patientForm, courierTrackingNumber: e.target.value })}
+                                                    placeholder="Tracking ID (Optional)"
+                                                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                                />
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+                                {patientForm.receivedThrough === "Courier" && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Date Received</label>
+                                            <input
+                                                type="date"
+                                                value={patientForm.courierArrivalDate}
+                                                onChange={(e) => setPatientForm({ ...patientForm, courierArrivalDate: e.target.value })}
+                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Time Received</label>
+                                            <input
+                                                type="time"
+                                                value={patientForm.courierArrivalTime}
+                                                onChange={(e) => setPatientForm({ ...patientForm, courierArrivalTime: e.target.value })}
+                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                            />
+                                        </div>
+                                        <div className="sm:col-span-2">
+                                            <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Transport Remarks</label>
+                                            <input
+                                                type="text"
+                                                value={patientForm.courierRemarks}
+                                                onChange={(e) => setPatientForm({ ...patientForm, courierRemarks: e.target.value })}
+                                                placeholder="Enter any transport/package remarks..."
+                                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                             <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-200/60">
                                 <button
                                     type="button"
