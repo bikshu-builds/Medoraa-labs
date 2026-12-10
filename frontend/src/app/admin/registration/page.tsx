@@ -550,6 +550,9 @@ const PatientRegistrationForm: React.FC = () => {
 
     if (found) {
       setIsExistingPatientLoaded(true);
+      const rawPhone = String(found.mobileNumber || "").trim();
+      const digitsLen = rawPhone.replace(/\D/g, "").length;
+      setContactType(rawPhone.includes("-") || (digitsLen > 0 && digitsLen !== 10) ? "telephone" : "mobile");
       setFormData((prev) => ({
         ...prev,
         patientName: found.patientName || "",
@@ -573,6 +576,7 @@ const PatientRegistrationForm: React.FC = () => {
       setIsExistingPatientLoaded(false);
     }
   }, [patientIdInput, registrations]);
+  const [contactType, setContactType] = useState<"mobile" | "telephone">("mobile");
   const [customReferredBy, setCustomReferredBy] = useState<string>("");
   const [formData, setFormData] = useState({
     location: {
@@ -1566,7 +1570,13 @@ const PatientRegistrationForm: React.FC = () => {
   }, []);
 
   // Validation checks
-  const isMobileValid = /^\d{10}$/.test(formData.mobileNumber);
+  const contactDigits = formData.mobileNumber.replace(/\D/g, "");
+  const isMobileValid =
+    contactType === "telephone"
+      ? /^[\d-]+$/.test(formData.mobileNumber.trim()) &&
+        contactDigits.length >= 8 &&
+        contactDigits.length <= 13
+      : /^\d{10}$/.test(formData.mobileNumber);
   const isAgeValid =
     formData.age.value !== "" && Number(formData.age.value) > 0;
   const isNameValid = formData.patientName.trim() !== "";
@@ -1682,6 +1692,10 @@ const PatientRegistrationForm: React.FC = () => {
         selectedDoctor = refVal;
       }
     }
+
+    const rawPhone = String(record.mobileNumber || "").trim();
+    const digitsLen = rawPhone.replace(/\D/g, "").length;
+    setContactType(rawPhone.includes("-") || (digitsLen > 0 && digitsLen !== 10) ? "telephone" : "mobile");
 
     setFormData({
       location: record.location || { state: "", district: "", city: "" },
@@ -1829,6 +1843,7 @@ const PatientRegistrationForm: React.FC = () => {
     setIsCustomRegDateTime(false);
     setCustomRegDate("");
     setCustomRegTime("");
+    setContactType("mobile");
     setCustomReferredBy("");
     setSelectedTestIds([]);
     setSelectedProfileIds([]);
@@ -4572,33 +4587,71 @@ const PatientRegistrationForm: React.FC = () => {
                     />
                   </div>
 
-                  {/* Mobile Number */}
+                  {/* Mobile / Telephone Number */}
                   <div className="flex flex-col gap-1">
                     <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                      Mobile Number{" "}
+                      {contactType === "telephone"
+                        ? "Telephone / Landline Number"
+                        : "Mobile Number"}{" "}
                       <span className="text-rose-500 font-bold">*</span>
                     </label>
-                    <input
-                      type="text"
-                      maxLength={10}
-                      value={formData.mobileNumber}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          mobileNumber: e.target.value.replace(/\D/g, ""),
-                        }))
-                      }
-                      placeholder="10-digit number"
-                      className={cn(
-                        "px-3 py-1.5 bg-white dark:bg-slate-800 border rounded-lg text-xs outline-none font-semibold focus:ring-1",
-                        formData.mobileNumber && !isMobileValid
-                          ? "border-rose-400 dark:border-rose-900 focus:ring-rose-500 focus:border-rose-500"
-                          : "border-slate-200 dark:border-slate-700 focus:ring-blue-550 focus:border-blue-550",
-                      )}
-                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={contactType === "telephone" ? 15 : 10}
+                        value={formData.mobileNumber}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const cleaned =
+                            contactType === "telephone"
+                              ? raw.replace(/[^\d-]/g, "").slice(0, 15)
+                              : raw.replace(/\D/g, "").slice(0, 10);
+                          setFormData((prev) => ({
+                            ...prev,
+                            mobileNumber: cleaned,
+                          }));
+                        }}
+                        placeholder={
+                          contactType === "telephone"
+                            ? "e.g. 0866-2551236 (STD-Number)"
+                            : "10-digit number"
+                        }
+                        className={cn(
+                          "flex-1 min-w-0 px-3 py-1.5 bg-white dark:bg-slate-800 border rounded-lg text-xs outline-none font-semibold focus:ring-1",
+                          formData.mobileNumber && !isMobileValid
+                            ? "border-rose-400 dark:border-rose-900 focus:ring-rose-500 focus:border-rose-500"
+                            : "border-slate-200 dark:border-slate-700 focus:ring-blue-550 focus:border-blue-550",
+                        )}
+                      />
+                      <select
+                        value={contactType}
+                        onChange={(e) => {
+                          const nextType = e.target.value as "mobile" | "telephone";
+                          setContactType(nextType);
+                          if (nextType === "mobile") {
+                            setFormData((prev) => ({
+                              ...prev,
+                              mobileNumber: prev.mobileNumber.replace(/\D/g, "").slice(0, 10),
+                            }));
+                          }
+                        }}
+                        title="Switch between 10-digit Mobile and Landline Telephone format"
+                        className="px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-bold text-slate-700 dark:text-slate-200 outline-none focus:ring-1 focus:ring-blue-550 cursor-pointer shrink-0"
+                      >
+                        <option value="mobile">Mobile (10)</option>
+                        <option value="telephone">Telephone (Landline)</option>
+                      </select>
+                    </div>
+                    {contactType === "telephone" && !formData.mobileNumber && (
+                      <span className="text-[10px] text-slate-400 font-medium">
+                        Format: STD-Landline (8–13 digits, e.g. 0866-2551236 or 08662551236)
+                      </span>
+                    )}
                     {formData.mobileNumber && !isMobileValid && (
                       <span className="text-[10px] text-rose-500 font-bold tracking-tight">
-                        Mobile number must be exactly 10 digits.
+                        {contactType === "telephone"
+                          ? "Telephone / Landline number must be 8–13 digits (e.g. 0866-2551236)."
+                          : "Mobile number must be exactly 10 digits."}
                       </span>
                     )}
                   </div>
@@ -5349,7 +5402,9 @@ const PatientRegistrationForm: React.FC = () => {
                           : ""
                       }
                     >
-                      10-Digit Mobile Number
+                      {contactType === "telephone"
+                        ? "Telephone / Landline (8–13 Digits)"
+                        : "10-Digit Mobile Number"}
                     </span>
                   </li>
 

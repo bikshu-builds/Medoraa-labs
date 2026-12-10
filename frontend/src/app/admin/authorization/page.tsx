@@ -1306,9 +1306,9 @@ export default function AuthorizationDashboard() {
                                     <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Mobile Contact</label>
                                     <input
                                         type="text"
-                                        maxLength={10}
+                                        maxLength={15}
                                         value={patientForm.mobileNumber}
-                                        onChange={(e) => setPatientForm({ ...patientForm, mobileNumber: e.target.value.replace(/\D/g, "") })}
+                                        onChange={(e) => setPatientForm({ ...patientForm, mobileNumber: e.target.value.replace(/[^\d-]/g, "") })}
                                         className="w-full px-2.5 py-1.5 bg-white border border-slate-200 font-bold text-slate-900 outline-none focus:ring-1 focus:ring-amber-500 text-xs rounded-none"
                                     />
                                 </div>

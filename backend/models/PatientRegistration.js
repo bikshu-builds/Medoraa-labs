@@ -47,10 +47,12 @@ const patientRegistrationSchema = new mongoose.Schema(
       trim: true,
       validate: {
         validator: function (v) {
-          return /^\d{10}$/.test(v);
+          const raw = String(v || "").trim();
+          const digits = raw.replace(/\D/g, "");
+          return /^[\d\s-]+$/.test(raw) && digits.length >= 8 && digits.length <= 13;
         },
         message: (props) =>
-          `${props.value} is not a valid 10-digit mobile number!`,
+          `${props.value} is not a valid 10-digit mobile or 8–13 digit telephone number!`,
       },
     },
     address: {

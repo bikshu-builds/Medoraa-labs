@@ -787,8 +787,8 @@ function buildPathologyReportHTML(record, options = {}) {
 
     const categoryKeys = Object.keys(categoryGroups);
 
-    // Build paginated report pages using pixel height budget (prevents content/signature from overlapping 33mm footer)
-    const MAX_PAGE_CONTENT_PX = record.notes ? 520 : 550;
+    // Build paginated report pages using pixel height budget (prevents content/signature from overlapping footer)
+    const MAX_PAGE_CONTENT_PX = record.notes ? 595 : 630;
     const reportPages = [];
 
     categoryKeys.forEach((categoryName) => {
@@ -948,7 +948,9 @@ function buildPathologyReportHTML(record, options = {}) {
             .report-page-footer-banner {
                 width: 100%;
                 flex-shrink: 0;
-                margin-top: auto;
+                margin-top: -4mm;
+                position: relative;
+                z-index: 0;
             }
             .report-page-footer-banner img {
                 width: 100%;
@@ -959,7 +961,7 @@ function buildPathologyReportHTML(record, options = {}) {
                 flex-shrink: 0;
             }
             .letterhead-clearance-bottom {
-                height: 33mm;
+                height: 28mm;
                 flex-shrink: 0;
                 margin-top: auto;
             }
@@ -1134,7 +1136,7 @@ function buildPathologyReportHTML(record, options = {}) {
             }
             /* Signature Block — Under Note, Right Aligned (bounded above footer) */
             .report-bottom-block {
-                margin-top: 8px;
+                margin-top: 28px;
                 margin-right: -2mm;
                 margin-bottom: 4px;
                 padding-top: 4px;
@@ -1191,7 +1193,7 @@ function buildPathologyReportHTML(record, options = {}) {
             }
             .sig-role {
                 font-size: 10.5px;
-                color: #64748b;
+                color:  #64748b;
                 font-weight: 500;
             }
         </style>
