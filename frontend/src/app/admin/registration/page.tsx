@@ -520,6 +520,15 @@ const PatientRegistrationForm: React.FC = () => {
     return null;
   };
 
+  // Creation timestamp helper so newly registered patients stay ordered by addition time regardless of custom registrationDate
+  const getRegCreatedMs = (reg: any): number => {
+    if (reg?.createdAt) {
+      const ms = new Date(reg.createdAt).getTime();
+      if (!isNaN(ms)) return ms;
+    }
+    return getRegDateObj(reg)?.getTime() || 0;
+  };
+
   const resetAllFilters = () => {
     setPaymentFilter("ALL");
     setDateFilter("ALL");
@@ -4144,9 +4153,7 @@ const PatientRegistrationForm: React.FC = () => {
                       })
                       .sort((a, b) => {
                         if (sortOption === "DATE_ASC") {
-                          const da = getRegDateObj(a)?.getTime() || 0;
-                          const db = getRegDateObj(b)?.getTime() || 0;
-                          return da - db;
+                          return getRegCreatedMs(a) - getRegCreatedMs(b);
                         } else if (sortOption === "NAME_ASC") {
                           return (a.patientName || "").localeCompare(b.patientName || "");
                         } else if (sortOption === "NAME_DESC") {
@@ -4162,10 +4169,8 @@ const PatientRegistrationForm: React.FC = () => {
 
                           return dueB - dueA;
                         }
-                        // Default DATE_DESC
-                        const da = getRegDateObj(a)?.getTime() || 0;
-                        const db = getRegDateObj(b)?.getTime() || 0;
-                        return db - da;
+                        // Default DATE_DESC: keep newest created registrations at the top even if date was customized
+                        return getRegCreatedMs(b) - getRegCreatedMs(a);
                       });
 
                       if (displayedRegistrations.length === 0) {
