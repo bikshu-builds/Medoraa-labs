@@ -567,7 +567,7 @@ const PATIENT_INFO_TABLE_CSS = `
 `;
 
 function extractPatientMeta(record, fallbackDate, containerAliases = {}) {
-    const todayFormatted = (fallbackDate || new Date().toLocaleDateString("en-GB")).replace(/\//g, "-");
+    const todayFormatted = (fallbackDate || new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" })).replace(/\//g, "-");
 
     let sampleTypeText = "";
     if (record.sampleReceived) {
@@ -628,7 +628,7 @@ function extractPatientMeta(record, fallbackDate, containerAliases = {}) {
         } else {
             const parsedAuthDate = new Date(record.authorizedAt);
             if (!isNaN(parsedAuthDate.getTime())) {
-                reportDateText = parsedAuthDate.toLocaleDateString("en-GB").replace(/\//g, "-");
+                reportDateText = parsedAuthDate.toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" }).replace(/\//g, "-");
             } else if (firstToken) {
                 reportDateText = firstToken.replace(/\//g, "-");
             }
@@ -684,7 +684,7 @@ function buildPathologyReportHTML(record, options = {}) {
 
     const includeHeaderFooter = options.includeHeaderFooter !== false;
     const includeWatermark = options.watermark !== false;
-    const todayDate = new Date().toLocaleDateString("en-GB");
+    const todayDate = new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" });
 
     // Extract test results and map with populated test details for category / classification
     const allResults = (record.testResults && record.testResults.length > 0)
@@ -2067,8 +2067,8 @@ function buildReceiptHTML(record, autoPrint = false, options = {}) {
     const containerAliases = options.containerAliases || {};
     const { headerBase64, footerBase64, logoBase64 } = getLetterheadAssets();
     const regNo = record.registrationNumber || record._id;
-    const dateStr = record.registrationDate || new Date().toLocaleDateString("en-GB");
-    const timeStr = record.registrationTime || new Date().toLocaleTimeString();
+    const dateStr = record.registrationDate || new Date().toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" });
+    const timeStr = record.registrationTime || new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true }).toUpperCase();
 
     // 1. Separate profiles and tests
     const profiles = Array.isArray(record.profiles) ? record.profiles : [];

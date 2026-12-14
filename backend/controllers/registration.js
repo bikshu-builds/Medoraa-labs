@@ -50,28 +50,43 @@ const resolveReferredDoctorDegree = async (referredBy) => {
   return docByName && docByName.degree ? String(docByName.degree).trim() : "";
 };
 
-// Helper to get auto-generated system date, time, and YYYYMMDD code
-const getFormattedDateTime = () => {
-  const now = new Date();
+// Helper to get auto-generated IST (Asia/Kolkata) date, time, and YYYYMMDD code
+const getFormattedDateTime = (date = new Date()) => {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
 
-  const day = String(now.getDate()).padStart(2, "0");
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const year = now.getFullYear();
+  const map = {};
+  for (const part of parts) {
+    if (part.type !== "literal") {
+      map[part.type] = part.value;
+    }
+  }
+
+  const day = map.day;
+  const month = map.month;
+  const year = map.year;
   const dateStr = `${day}-${month}-${year}`; // DD-MM-YYYY
 
-  let hours = now.getHours();
-  const minutes = String(now.getMinutes()).padStart(2, "0");
-  const seconds = String(now.getSeconds()).padStart(2, "0");
-  const ampm = hours >= 12 ? "PM" : "AM";
-  hours = hours % 12;
-  hours = hours ? hours : 12; // Hour '0' should be '12'
-  const hoursStr = String(hours).padStart(2, "0");
+  const hour24 = Number(map.hour) % 24;
+  const minutes = map.minute;
+  const seconds = map.second;
+  const ampm = hour24 >= 12 ? "PM" : "AM";
+  const hours12 = hour24 % 12 || 12; // Hour '0' should be '12'
+  const hoursStr = String(hours12).padStart(2, "0");
 
   const timeStr = `${hoursStr}:${minutes}:${seconds} ${ampm}`; // HH:MM:SS AM/PM
-
+  const shortTimeStr = `${hoursStr}:${minutes} ${ampm}`; // HH:MM AM/PM
   const dateCodeStr = `${year}${month}${day}`; // YYYYMMDD
 
-  return { dateStr, timeStr, dateCodeStr };
+  return { dateStr, timeStr, shortTimeStr, dateCodeStr };
 };
 
 // Resolve custom registrationDate / registrationTime into normalized DD-MM-YYYY, hh:mm:ss AM/PM, and YYYYMMDD
@@ -552,8 +567,8 @@ exports.updateRegistrationPayment = async (req, res) => {
     }
 
     if (paymentNotes && typeof paymentNotes === "string" && paymentNotes.trim() !== "") {
-      const now = new Date();
-      const dateStr = `${String(now.getDate()).padStart(2, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${now.getFullYear()} ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      const { dateStr: istDate, shortTimeStr: istTime } = getFormattedDateTime();
+      const dateStr = `${istDate} ${istTime}`;
       const noteEntry = `[${dateStr}] Payment Updated: Paid ₹${newPaid.toFixed(2)}, Due ₹${newDue.toFixed(2)} (${paymentMethod || registration.paymentMethod || "Cash"}) - ${paymentNotes.trim()}`;
       registration.notes = registration.notes ? `${registration.notes}\n${noteEntry}` : noteEntry;
     }
@@ -598,11 +613,7 @@ exports.updateRegistrationAuthorization = async (req, res) => {
       paymentStatus,
     } = req.body;
 
-    const { dateStr } = getFormattedDateTime();
-    const timeStr = new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const { dateStr, shortTimeStr: timeStr } = getFormattedDateTime();
 
     const updateData = {
       authorizationStatus: authorizationStatus || "AUTHORIZED",

@@ -1491,21 +1491,30 @@ const PatientRegistrationForm: React.FC = () => {
     }
   }, []);
 
-  // Live date-time updates
+  // Live date-time updates (locked to IST / Asia/Kolkata)
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
-      const d = String(now.getDate()).padStart(2, "0");
-      const m = String(now.getMonth() + 1).padStart(2, "0");
-      const y = now.getFullYear();
-      setLiveDate(`${d}-${m}-${y}`);
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      }).formatToParts(now);
+      const map: Record<string, string> = {};
+      parts.forEach((p) => {
+        if (p.type !== "literal") map[p.type] = p.value;
+      });
+      setLiveDate(`${map.day}-${map.month}-${map.year}`);
 
-      let h = now.getHours();
-      const min = String(now.getMinutes()).padStart(2, "0");
-      const sec = String(now.getSeconds()).padStart(2, "0");
-      const ampm = h >= 12 ? "PM" : "AM";
-      h = h % 12 || 12;
-      setLiveTime(`${String(h).padStart(2, "0")}:${min}:${sec} ${ampm}`);
+      const h24 = Number(map.hour) % 24;
+      const ampm = h24 >= 12 ? "PM" : "AM";
+      const h12 = h24 % 12 || 12;
+      setLiveTime(`${String(h12).padStart(2, "0")}:${map.minute}:${map.second} ${ampm}`);
     };
     updateClock();
     const timer = setInterval(updateClock, 1000);
@@ -4199,12 +4208,15 @@ const PatientRegistrationForm: React.FC = () => {
                                 : "hover:bg-slate-50/40 dark:hover:bg-slate-800/20",
                             )}
                           >
-                            <td className="px-6 py-4">
+                            <td className="px-6 py-4 whitespace-nowrap">
                               <span className="font-mono font-bold text-slate-800 dark:text-slate-200 block">
                                 {reg.registrationNumber}
                               </span>
                               <span className="text-[10px] text-slate-400 font-bold uppercase mt-0.5 block">
-                                {reg.registrationDate} {reg.registrationTime}
+                                {reg.registrationDate}
+                              </span>
+                              <span className="text-[10px] text-slate-400 font-bold uppercase block">
+                                {reg.registrationTime}
                               </span>
                             </td>
                             <td className="px-6 py-4">
