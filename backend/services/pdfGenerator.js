@@ -788,7 +788,8 @@ function buildPathologyReportHTML(record, options = {}) {
     const categoryKeys = Object.keys(categoryGroups);
 
     // Build paginated report pages using pixel height budget (prevents content/signature from overlapping footer)
-    const MAX_PAGE_CONTENT_PX = record.notes ? 595 : 630;
+    const noHeaderTopExtraPx = !includeHeaderFooter ? 30 : 0; // +8mm extra top clearance for pre-printed stationery
+    const MAX_PAGE_CONTENT_PX = (record.notes ? 595 : 630) - noHeaderTopExtraPx;
     const reportPages = [];
 
     categoryKeys.forEach((categoryName) => {
@@ -959,6 +960,9 @@ function buildPathologyReportHTML(record, options = {}) {
             .letterhead-clearance-top {
                 height: 32mm;
                 flex-shrink: 0;
+            }
+            .letterhead-clearance-top.no-header-clearance {
+                height: 40mm;
             }
             .letterhead-clearance-bottom {
                 height: 28mm;
@@ -1252,7 +1256,7 @@ function buildPathologyReportHTML(record, options = {}) {
                         <img src="${headerBase64}" alt="Medoraa Labs" />
                     </div>
                     ` : `
-                    <div class="letterhead-clearance-top"></div>
+                    <div class="letterhead-clearance-top${!includeHeaderFooter ? ' no-header-clearance' : ''}"></div>
                     `}
 
                     <!-- Content -->
