@@ -690,7 +690,7 @@ const PatientRegistrationForm: React.FC = () => {
   // Billing & QR Code states
   const [discountVal, setDiscountVal] = useState<string>("0");
   const [discountType, setDiscountType] = useState<"fixed" | "percentage">(
-    "percentage",
+    "fixed",
   );
   const [paymentMethod, setPaymentMethod] = useState<string>("Cash");
   const [customPaymentMethod, setCustomPaymentMethod] = useState<string>("");
@@ -1015,7 +1015,10 @@ const PatientRegistrationForm: React.FC = () => {
       const activeDoc = getSelectedDoctorRecord();
       const subtotal = calculateCurrentSubtotal(activeDoc);
       const rawDiscount = parseFloat(discountVal) || 0;
-      const calculatedDiscount = (subtotal * rawDiscount) / 100;
+      const calculatedDiscount =
+        discountType === "percentage"
+          ? (subtotal * rawDiscount) / 100
+          : rawDiscount;
       const finalDiscount = Math.min(subtotal, Math.max(0, calculatedDiscount));
       const totalAmount = Math.max(0, subtotal - finalDiscount);
       const finalPaymentMethod =
@@ -1867,7 +1870,7 @@ const PatientRegistrationForm: React.FC = () => {
     setSelectedProfileIds([]);
     setActiveCatalogTab("tests");
     setDiscountVal("0");
-    setDiscountType("percentage");
+    setDiscountType("fixed");
     setPaymentMethod("Cash");
     setPaidAmountInput("");
     setCustomPaymentMethod("");
@@ -2946,28 +2949,41 @@ const PatientRegistrationForm: React.FC = () => {
                           </span>
                         </div>
 
-                        {/* Discount Input */}
+                        {/* Discount / Amount Selector & Input */}
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                              Discount (%)
-                            </label>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="relative inline-flex items-center">
+                              <select
+                                value={discountType}
+                                onChange={(e) => {
+                                  const nextType = e.target.value as "fixed" | "percentage";
+                                  setDiscountType(nextType);
+                                  setDiscountVal("0");
+                                }}
+                                aria-label="Discount type"
+                                className="appearance-none bg-transparent pr-5 py-0.5 text-[10px] font-extrabold text-slate-600 dark:text-slate-300 uppercase tracking-wider cursor-pointer outline-none hover:text-blue-600 dark:hover:text-blue-400"
+                              >
+                                <option value="fixed">Amount</option>
+                                <option value="percentage">Discount (%)</option>
+                              </select>
+                              <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 pointer-events-none -ml-4" />
+                            </div>
                             <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.5 rounded">
-                              % Off
+                              {discountType === "fixed" ? "₹ Off" : "% Off"}
                             </span>
                           </div>
                           <div className="relative flex items-center">
                             <input
                               type="number"
                               min="0"
-                              max="100"
-                              placeholder="e.g. 10"
+                              max={discountType === "percentage" ? 100 : undefined}
+                              placeholder={discountType === "fixed" ? "e.g. 100" : "e.g. 10"}
                               value={discountVal}
                               onChange={(e) => setDiscountVal(e.target.value)}
                               className="w-full px-2.5 py-1 pr-7 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-blue-500"
                             />
                             <span className="absolute right-2.5 text-xs font-black text-slate-400 pointer-events-none">
-                              %
+                              {discountType === "fixed" ? "₹" : "%"}
                             </span>
                           </div>
                         </div>
@@ -4387,18 +4403,27 @@ const PatientRegistrationForm: React.FC = () => {
                                       .filter(Boolean);
                                     setSelectedProfileIds(existingProfileIds);
 
-                                    // Pre-fill billing options if saved
-                                    if (reg.billing) {
-                                      setDiscountVal(String(reg.billing.discountPercentage || reg.billing.discount || 0));
-                                      setDiscountType(reg.billing.discountType || "percentage");
-                                      setPaymentMethod(reg.billing.paymentMethod || "Cash");
-                                      setPaidAmountInput(String(reg.billing.paidAmount ?? ""));
-                                    } else {
-                                      setDiscountVal("0");
-                                      setDiscountType("percentage");
-                                      setPaymentMethod("Cash");
-                                      setPaidAmountInput("");
-                                    }
+                                    // Pre-fill billing options if saved (default to fixed Amount)
+                                    const existingType: "fixed" | "percentage" =
+                                      (reg.billing?.discountType ?? reg.discountType) === "percentage"
+                                        ? "percentage"
+                                        : "fixed";
+                                    const existingSub = Number(reg.billing?.subtotal ?? reg.subtotal ?? 0);
+                                    const existingRupeeDiscount = Number(reg.billing?.discount ?? reg.discount ?? 0);
+                                    const prefillVal =
+                                      existingType === "percentage"
+                                        ? (reg.billing?.discountPercentage ??
+                                           (existingSub > 0
+                                             ? Math.round((existingRupeeDiscount / existingSub) * 10000) / 100
+                                             : 0))
+                                        : existingRupeeDiscount;
+                                    setDiscountVal(String(prefillVal || 0));
+                                    setDiscountType(existingType);
+                                    setPaymentMethod(reg.billing?.paymentMethod || reg.paymentMethod || "Cash");
+                                    const existingPaid = reg.billing?.paidAmount ?? reg.paidAmount;
+                                    setPaidAmountInput(
+                                      existingPaid !== undefined && existingPaid !== null ? String(existingPaid) : "",
+                                    );
 
                                     await fetchSamples();
                                     setShowTestSelection(true);
@@ -5540,9 +5565,7 @@ const PatientRegistrationForm: React.FC = () => {
             {/* Amount Box */}
             {(() => {
               const activeDoc = getSelectedDoctorRecord();
-              const subtotal = availableSamples
-                .filter((s) => selectedTestIds.includes(s._id))
-                .reduce((sum, s) => sum + getEffectivePatientPrice(s, activeDoc), 0);
+              const subtotal = calculateCurrentSubtotal(activeDoc);
               const rawDiscount = parseFloat(discountVal) || 0;
               const calculatedDiscount =
                 discountType === "percentage"
