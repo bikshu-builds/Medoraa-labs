@@ -252,7 +252,7 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                             Report (No Header)
                                         </div>
                                         <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                            Leaves exact spacing for pre-printed stationary. Automatically merged with back design for double-sided printing.
+                                            Leaves exact spacing for pre-printed stationary without header, footer, or back page.
                                         </p>
                                     </div>
 

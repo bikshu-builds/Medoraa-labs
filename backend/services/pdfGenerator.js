@@ -1463,7 +1463,7 @@ async function generatePathologyPDF(record, options = {}) {
         const tDuplexStart = timing ? performance.now() : 0;
 
         const reportDuplex = options.duplex === true;
-        const appendBackLast = options.appendBackLast === true;
+        const appendBackLast = includeHeaderFooter && options.appendBackLast === true;
         let finalPdfBuffer;
         if (usePdfLetterhead) {
             // Fast single-pass merge: underlays medoraa letterhead; appends back.pdf once at end when downloading
@@ -1474,7 +1474,7 @@ async function generatePathologyPDF(record, options = {}) {
                 _timing: timing,
             });
         } else {
-            // Pre-printed stationery / no-header path; appends back.pdf once at end when downloading
+            // Pre-printed stationery / no-header path; no back.pdf appended on download
             finalPdfBuffer = await attachDuplexBackside(pdfBuffer, {
                 ...options,
                 duplex: reportDuplex,

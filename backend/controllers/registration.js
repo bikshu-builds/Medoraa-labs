@@ -1150,7 +1150,7 @@ exports.downloadReportPDF = async (req, res) => {
 
     const autoPrint = req.query.autoprint === 'true' || req.query.print === 'true';
     const duplex = req.query.duplex === 'true';
-    const appendBackLast = isDownload && !autoPrint;
+    const appendBackLast = includeHeaderFooter && isDownload && !autoPrint;
 
     // Generate PDF Buffer
     const [labSettings, referredDoctorDegree] = await Promise.all([
