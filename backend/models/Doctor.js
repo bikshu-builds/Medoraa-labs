@@ -54,7 +54,7 @@ const doctorSchema = new mongoose.Schema(
         },
         referralPercentage: {
             type: Number,
-            required: true,
+            required: false,
             default: 0
         },
         periodType: {
@@ -77,12 +77,15 @@ const doctorSchema = new mongoose.Schema(
         },
         mobileNumber: {
             type: String,
-            required: true,
+            required: false,
+            default: "",
+            trim: true,
             index: true
         },
         email: {
             type: String,
-            required: true,
+            required: false,
+            default: "",
             index: true,
             lowercase: true,
             trim: true

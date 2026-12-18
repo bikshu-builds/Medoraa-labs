@@ -587,6 +587,22 @@ const PatientRegistrationForm: React.FC = () => {
   }, [patientIdInput, registrations]);
   const [contactType, setContactType] = useState<"mobile" | "telephone">("mobile");
   const [customReferredBy, setCustomReferredBy] = useState<string>("");
+  const [doctorIdSearch, setDoctorIdSearch] = useState<string>("");
+  const [isDoctorLookupOpen, setIsDoctorLookupOpen] = useState<boolean>(false);
+  const doctorLookupRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutsideLookup = (event: MouseEvent) => {
+      if (
+        doctorLookupRef.current &&
+        !doctorLookupRef.current.contains(event.target as Node)
+      ) {
+        setIsDoctorLookupOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutsideLookup);
+    return () => document.removeEventListener("mousedown", handleClickOutsideLookup);
+  }, []);
   const [formData, setFormData] = useState({
     location: {
       state: "",
@@ -675,6 +691,7 @@ const PatientRegistrationForm: React.FC = () => {
   const [isDraftRestored, setIsDraftRestored] = useState(false);
   const [savedRecord, setSavedRecord] = useState<any | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
+  const [receiptModalMode, setReceiptModalMode] = useState<"sample-label" | "transfer-only">("sample-label");
   const [printType, setPrintType] = useState<"receipt" | "label">("receipt");
   const [modalPreviewType, setModalPreviewType] = useState<"receipt" | "receipt-letterhead" | "label">("receipt");
   const labelRotation: 0 = 0;
@@ -1068,12 +1085,14 @@ const PatientRegistrationForm: React.FC = () => {
         fetchRegistrations();
         setShowContainerModal(false);
         setShowTestSelection(false);
+        setReceiptModalMode("sample-label");
+        setModalPreviewType("label");
+        setPrintType("label");
         setShowReceipt(true);
 
         if (triggerPrintOnComplete) {
-          setPrintType("receipt");
           setTimeout(() => {
-            handlePrintReceipt(data.data);
+            handlePrintLabels(0, data.data);
           }, 500);
         }
       } else {
@@ -1591,13 +1610,15 @@ const PatientRegistrationForm: React.FC = () => {
   }, []);
 
   // Validation checks
-  const contactDigits = formData.mobileNumber.replace(/\D/g, "");
+  const trimmedContact = formData.mobileNumber.trim();
+  const contactDigits = trimmedContact.replace(/\D/g, "");
   const isMobileValid =
-    contactType === "telephone"
-      ? /^[\d-]+$/.test(formData.mobileNumber.trim()) &&
+    trimmedContact === "" ||
+    (contactType === "telephone"
+      ? /^[\d-]+$/.test(trimmedContact) &&
         contactDigits.length >= 8 &&
         contactDigits.length <= 13
-      : /^\d{10}$/.test(formData.mobileNumber);
+      : /^\d{10}$/.test(trimmedContact));
   const isAgeValid =
     formData.age.value !== "" && Number(formData.age.value) > 0;
   const isNameValid = formData.patientName.trim() !== "";
@@ -1606,8 +1627,7 @@ const PatientRegistrationForm: React.FC = () => {
       ? customReferredBy.trim() !== ""
       : (formData.referralMode || "Self") === "Self"
         ? true
-        : (formData.selectedHospital || "").trim() !== "" &&
-        (formData.selectedDoctor || "").trim() !== "";
+        : (formData.selectedDoctor || "").trim() !== "";
 
   const transport = formData.sampleReceived;
   const isTransportValid = (() => {
@@ -1866,6 +1886,8 @@ const PatientRegistrationForm: React.FC = () => {
     setCustomRegTime("");
     setContactType("mobile");
     setCustomReferredBy("");
+    setDoctorIdSearch("");
+    setIsDoctorLookupOpen(false);
     setSelectedTestIds([]);
     setSelectedProfileIds([]);
     setActiveCatalogTab("tests");
@@ -1907,7 +1929,9 @@ const PatientRegistrationForm: React.FC = () => {
 
       const referredByValue = hasDropdownSelection
         ? (formData.referralMode || "Self") === "Hospital"
-          ? `${formData.selectedDoctor || ""} (${formData.selectedHospital || ""})`
+          ? formData.selectedHospital && formData.selectedHospital !== "Self"
+            ? `${formData.selectedDoctor || ""} (${formData.selectedHospital})`
+            : formData.selectedDoctor || ""
           : formData.selectedLab && formData.selectedLab !== "Medoraa Labs (Our Lab)"
             ? `Self (${formData.selectedLab})`
             : "Self"
@@ -1964,6 +1988,8 @@ const PatientRegistrationForm: React.FC = () => {
         setCustomRegDate("");
         setCustomRegTime("");
         setCustomReferredBy("");
+        setDoctorIdSearch("");
+        setIsDoctorLookupOpen(false);
         fetchRegistrations();
         fetchNextPatientId();
 
@@ -2044,6 +2070,59 @@ const PatientRegistrationForm: React.FC = () => {
       setIsSavingStaff(false);
     }
   };
+
+  // Doctor lookup by ID / starting characters
+  const getDoctorLookupSuggestions = (query: string) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const scored = doctors
+      .map((d: any) => {
+        const code = (d.doctorCode || "").trim().toLowerCase();
+        const name = (d.doctorName || "").trim().toLowerCase();
+        const nameWithoutDr = name.replace(/^dr\.?\s+/i, "").trim();
+        let rank = 99;
+        if (code && code === q) rank = 0;
+        else if (code && code.startsWith(q)) rank = 1;
+        else if (name.startsWith(q) || nameWithoutDr.startsWith(q)) rank = 2;
+        else if ((code && code.includes(q)) || name.includes(q)) rank = 3;
+        return { doc: d, rank };
+      })
+      .filter((item) => item.rank < 99);
+
+    scored.sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      return (a.doc.doctorName || "").localeCompare(b.doc.doctorName || "");
+    });
+    return scored.slice(0, 10).map((item) => item.doc);
+  };
+
+  const selectDoctorFromLookup = (doc: any, closeDropdown = true) => {
+    if (!doc) return;
+    const refCode = doc.doctorCode || doc._id.slice(-4).toUpperCase();
+    const hospObj =
+      typeof doc.hospitalId === "object" && doc.hospitalId !== null
+        ? doc.hospitalId
+        : hospitals.find((h) => h._id === doc.hospitalId);
+    const hospName = hospObj?.hospitalName || "";
+    const docValue =
+      hospName && doc.affiliationType === "LAB" && doc.labId && typeof doc.labId === "object"
+        ? `${doc.doctorName} (Ref: ${refCode}) (Lab: ${doc.labId.labName})`
+        : `${doc.doctorName} (Ref: ${refCode})`;
+
+    setFormData((prev) => ({
+      ...prev,
+      selectedHospital: hospName || "",
+      selectedDoctor: docValue,
+      referralMode: "Hospital",
+      selectedLab: "",
+    }));
+    if (closeDropdown) {
+      setDoctorIdSearch(doc.doctorCode || doc.doctorName || "");
+      setIsDoctorLookupOpen(false);
+    }
+  };
+
+  const doctorLookupSuggestions = getDoctorLookupSuggestions(doctorIdSearch);
 
   // Doctor options helper
   const doctorOptions = [
@@ -3169,16 +3248,17 @@ const PatientRegistrationForm: React.FC = () => {
                 onClick={() => {
                   if (
                     confirm(
-                      "Skip test selection? You can print receipt without tests.",
+                      "Skip test selection? You can open receipt options without tests.",
                     )
                   ) {
                     setShowTestSelection(false);
-                    setShowReceipt(true);
+                    setReportModalRecord(savedRecord);
+                    setIsReportModalOpen(true);
                   }
                 }}
                 className="px-4 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold rounded-xl text-xs transition-all active:scale-95 cursor-pointer"
               >
-                Skip & Print Receipt
+                Skip &amp; Open Receipt
               </button>
               <button
                 type="button"
@@ -3317,7 +3397,7 @@ const PatientRegistrationForm: React.FC = () => {
                       ) : (
                         <>
                           <Printer className="w-4 h-4" />
-                          <span>Confirm &amp; Proceed to Receipt</span>
+                          <span>Confirm &amp; Print Sample Label</span>
                         </>
                       )}
                     </button>
@@ -4257,7 +4337,7 @@ const PatientRegistrationForm: React.FC = () => {
                             </td>
                             <td className="px-6 py-4">
                               <span className="font-semibold text-slate-700 dark:text-slate-300 block">
-                                {reg.mobileNumber}
+                                {reg.mobileNumber || "—"}
                               </span>
                               <span
                                 className="text-[10px] text-slate-400 truncate max-w-[150px] block"
@@ -4436,29 +4516,20 @@ const PatientRegistrationForm: React.FC = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={
-                                    reg.authorizationStatus !== "AUTHORIZED" || regEnteredCount === 0
-                                  }
                                   onClick={() => {
-                                    if (
-                                      reg.authorizationStatus === "AUTHORIZED" && regEnteredCount > 0
-                                    ) {
-                                      setReportModalRecord(reg);
-                                      setIsReportModalOpen(true);
-                                    }
+                                    setReportModalRecord(reg);
+                                    setIsReportModalOpen(true);
                                   }}
                                   className={cn(
                                     "p-1.5 rounded-full transition-all cursor-pointer",
                                     reg.authorizationStatus === "AUTHORIZED" && regEnteredCount > 0
                                       ? "bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 hover:scale-105 active:scale-95"
-                                      : "bg-slate-100 dark:bg-slate-800 text-slate-300 dark:text-slate-600 opacity-40 cursor-not-allowed",
+                                      : "bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 hover:scale-105 active:scale-95",
                                   )}
                                   title={
                                     reg.authorizationStatus === "AUTHORIZED" && regEnteredCount > 0
-                                      ? `Download / Print Official Pathology Report (${regEnteredCount} entered result${regEnteredCount > 1 ? "s" : ""})`
-                                      : reg.authorizationStatus !== "AUTHORIZED"
-                                        ? "Download disabled — Awaiting Pathologist Authorization"
-                                        : "Download disabled — No test results entered yet"
+                                      ? `Download / Print Official Report & Receipt (${regEnteredCount} entered result${regEnteredCount > 1 ? "s" : ""})`
+                                      : "Download / Print Receipt (Report unlocks after Pathologist Authorization)"
                                   }
                                 >
                                   <Download className="w-3.5 h-3.5" />
@@ -4466,11 +4537,11 @@ const PatientRegistrationForm: React.FC = () => {
                                 <button
                                   onClick={() => {
                                     setSavedRecord(reg);
-                                    setPrintType("receipt");
+                                    setReceiptModalMode("transfer-only");
                                     setShowReceipt(true);
                                   }}
                                   className="p-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg hover:scale-105 active:scale-95 transition-all cursor-pointer"
-                                  title="Print Receipt"
+                                  title="Thermal Transfer Label & Edit Transfer"
                                 >
                                   <Printer className="w-3.5 h-3.5" />
                                 </button>
@@ -4635,7 +4706,7 @@ const PatientRegistrationForm: React.FC = () => {
                       {contactType === "telephone"
                         ? "Telephone / Landline Number"
                         : "Mobile Number"}{" "}
-                      <span className="text-rose-500 font-bold">*</span>
+                      <span className="text-slate-400 font-normal">(Optional)</span>
                     </label>
                     <div className="flex gap-1.5">
                       <input
@@ -4846,6 +4917,99 @@ const PatientRegistrationForm: React.FC = () => {
                   </div>
 
                   <div className="space-y-3 text-left">
+                    {/* Quick Doctor Search by Doctor ID or Starting Name */}
+                    <div ref={doctorLookupRef} className="relative flex flex-col gap-1">
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                        <Search className="w-3 h-3 text-purple-600" />
+                        Search Doctor by ID / Name
+                      </label>
+                      <div className="relative flex items-center">
+                        <input
+                          type="text"
+                          value={doctorIdSearch}
+                          onFocus={() => {
+                            if (doctorIdSearch.trim()) setIsDoctorLookupOpen(true);
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDoctorIdSearch(val);
+                            setIsDoctorLookupOpen(true);
+                            const q = val.trim().toLowerCase();
+                            if (q) {
+                              const exactMatch = doctors.find(
+                                (d: any) => (d.doctorCode || "").trim().toLowerCase() === q,
+                              );
+                              if (exactMatch) {
+                                selectDoctorFromLookup(exactMatch, false);
+                              }
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && doctorLookupSuggestions.length > 0) {
+                              e.preventDefault();
+                              selectDoctorFromLookup(doctorLookupSuggestions[0], true);
+                            }
+                          }}
+                          placeholder="Enter Doctor ID (e.g. NA-261218-01) or doctor name..."
+                          className="w-full px-3 py-2 pr-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
+                        />
+                        {doctorIdSearch && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDoctorIdSearch("");
+                              setIsDoctorLookupOpen(false);
+                            }}
+                            className="absolute right-2.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                            title="Clear search"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {isDoctorLookupOpen && doctorIdSearch.trim() !== "" && (
+                        <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                          {doctorLookupSuggestions.length === 0 ? (
+                            <div className="px-3 py-2.5 text-[11px] font-medium text-slate-400">
+                              No matching doctors found for &quot;{doctorIdSearch}&quot;
+                            </div>
+                          ) : (
+                            doctorLookupSuggestions.map((doc: any) => {
+                              const codeLabel = doc.doctorCode || doc._id.slice(-4).toUpperCase();
+                              const hospLabel =
+                                (typeof doc.hospitalId === "object" && doc.hospitalId !== null
+                                  ? doc.hospitalId.hospitalName
+                                  : "") ||
+                                doc.labName ||
+                                "Independent";
+                              return (
+                                <button
+                                  key={doc._id}
+                                  type="button"
+                                  onClick={() => selectDoctorFromLookup(doc, true)}
+                                  className="w-full text-left px-3 py-2 hover:bg-purple-50 dark:hover:bg-purple-950/30 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                      {doc.doctorName}
+                                    </div>
+                                    <div className="text-[10px] font-medium text-slate-500 truncate">
+                                      {hospLabel}
+                                      {doc.degree ? ` • ${doc.degree}` : ""}
+                                    </div>
+                                  </div>
+                                  <span className="text-[10px] font-mono font-bold text-purple-700 bg-purple-50 border border-purple-200 px-1.5 py-0.5 rounded shrink-0">
+                                    {codeLabel}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     <SearchableSelect
                       label="Select Hospital (Optional)"
                       options={Array.from(new Set(hospitals.map((h) => h.hospitalName).filter(Boolean)))}
@@ -5430,25 +5594,6 @@ const PatientRegistrationForm: React.FC = () => {
                       Valid Age (&gt; 0)
                     </span>
                   </li>
-                  <li className="flex items-center gap-2">
-                    <div
-                      className={cn(
-                        "w-1.5 h-1.5 rounded-full shrink-0",
-                        isMobileValid ? "bg-emerald-500" : "bg-slate-350",
-                      )}
-                    />
-                    <span
-                      className={
-                        isMobileValid
-                          ? "text-emerald-700 dark:text-emerald-500"
-                          : ""
-                      }
-                    >
-                      {contactType === "telephone"
-                        ? "Telephone / Landline (8–13 Digits)"
-                        : "10-Digit Mobile Number"}
-                    </span>
-                  </li>
 
                   <li className="flex items-center gap-2">
                     <div
@@ -5607,7 +5752,7 @@ const PatientRegistrationForm: React.FC = () => {
         </div>
       )}
 
-      {/* RECEIPT MODAL OVERLAY (Printable Acknowledgement Receipt) */}
+      {/* SAMPLE LABEL / TRANSFER MODAL OVERLAY */}
       {showReceipt && savedRecord && (
         <div
           className={cn(
@@ -5617,17 +5762,24 @@ const PatientRegistrationForm: React.FC = () => {
               : "print:hidden",
           )}
         >
-          <div className="bg-white dark:bg-slate-900 text-slate-800 dark:text-white rounded-2xl shadow-2xl w-full max-w-3xl lg:max-w-4xl overflow-hidden print:shadow-none print:w-full print:max-w-none flex flex-col h-[88vh] max-h-[90vh] print:max-h-none border border-slate-200 dark:border-slate-800">
+          <div className={cn(
+            "bg-white dark:bg-slate-900 text-slate-800 dark:text-white rounded-2xl shadow-2xl w-full overflow-hidden print:shadow-none print:w-full print:max-w-none flex flex-col border border-slate-200 dark:border-slate-800",
+            receiptModalMode === "transfer-only"
+              ? "max-w-xl max-h-[85vh]"
+              : "max-w-3xl lg:max-w-4xl h-[88vh] max-h-[90vh] print:max-h-none"
+          )}>
             {/* Modal Header Controls - hidden in print */}
             <div className="flex items-center justify-between px-5 py-3 bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 print:hidden shrink-0">
               <div className="flex items-center gap-2.5">
                 <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
                 <div>
                   <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                    Patient Registered Successfully!
+                    {receiptModalMode === "transfer-only"
+                      ? "Transfer & Dispatch Options"
+                      : "Print Sample Label"}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Receipt ID:{" "}
+                    Patient: <span className="font-bold text-slate-700 dark:text-slate-200">{savedRecord.patientName}</span> • Reg ID:{" "}
                     <span className="font-bold text-slate-700 dark:text-slate-200">
                       {savedRecord.registrationNumber}
                     </span>
@@ -5636,246 +5788,153 @@ const PatientRegistrationForm: React.FC = () => {
               </div>
               <div className="flex items-center gap-1.5">
                 <button
-                  onClick={() =>
-                    window.open(
-                      getApiUrl(
-                        `/api/admin/registrations/${savedRecord._id}/receipt-pdf`,
-                      ),
-                      "_blank",
-                    )
-                  }
-                  className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors text-slate-600 dark:text-slate-300 cursor-pointer"
-                  title="Open Bill in Full Screen (New Tab)"
-                >
-                  <ExternalLink className="w-4.5 h-4.5" />
-                </button>
-                <button
                   onClick={() => {
                     setShowReceipt(false);
                     setShowTestSelection(false);
-                    resetFormFields(false);
+                    if (receiptModalMode === "sample-label") {
+                      resetFormFields(false);
+                    }
                     fetchRegistrations();
                   }}
                   className="p-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-full transition-colors text-slate-500 dark:text-slate-400 cursor-pointer"
-                  title="Close and complete registration"
+                  title="Close"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
-            {/* 2-Column Layout: Left Side = Options Panel, Right Side = PDF Preview */}
-            <div className="flex-1 flex flex-col md:flex-row overflow-hidden bg-slate-100 dark:bg-slate-950">
-              {/* LEFT PANEL: Options & Action Cards (No Scrollbar) */}
-              <div className="w-full md:w-[320px] lg:w-[340px] p-3 sm:p-4 bg-slate-50/90 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 print:hidden flex flex-col h-full overflow-hidden shrink-0">
-                {/* Scrollable Options List */}
-                <div className="flex-1 overflow-y-auto pr-1 space-y-2.5 min-h-0">
-
-                  {/* Section Title */}
-                  <div>
-                    <div className="text-xs font-black tracking-wider text-slate-500 uppercase">
-                      PRINT & LOGISTICS OPTIONS
-                    </div>
-                    <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
-                      Select an option below to process receipt or dispatch
-                    </p>
+            {receiptModalMode === "transfer-only" ? (
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
+                <div>
+                  <div className="text-xs font-black tracking-wider text-slate-500 uppercase">
+                    TRANSFER OPTIONS
                   </div>
+                  <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
+                    Print the thermal transfer label or edit outsource dispatch details
+                  </p>
+                </div>
 
-                  {/* Vertical Stack of Action Cards */}
-                  <div className="space-y-2.5">
-                    {/* Option 1A: Print Receipt (With Header & Footer) */}
-                    <div className="bg-white dark:bg-slate-800 border-2 border-blue-400/80 hover:border-blue-500 rounded-xl transition-all shadow-xs overflow-hidden">
-                      <div className="p-3 flex items-center justify-between gap-2">
-                        <div
-                          onClick={() => {
-                            setModalPreviewType("receipt");
-                            handlePrintReceipt(null, true);
-                          }}
-                          className="flex items-center gap-2.5 flex-1 cursor-pointer"
-                        >
-                          <Printer className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-                          <div className="text-left">
-                            <div className="font-bold text-xs sm:text-sm text-blue-600 dark:text-blue-400">
-                              Receipt (With Header)
-                            </div>
-                            <div className="text-[10.5px] font-normal text-slate-400">
-                              Official banners & logo watermark • Duplex (Front + Back)
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModalPreviewType("receipt");
-                              handlePrintReceipt(null, true);
-                            }}
-                            className="px-2.5 py-1 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors cursor-pointer"
-                            title="Print in-page with Header & Footer"
-                          >
-                            Print
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (savedRecord?._id) {
-                                window.open(
-                                  getApiUrl(
-                                    `/api/admin/registrations/${savedRecord._id}/receipt-pdf?header=true&download=true`,
-                                  ),
-                                  "_blank",
-                                );
-                              }
-                            }}
-                            className="p-1 hover:bg-blue-50 dark:hover:bg-blue-900/40 text-blue-600 dark:text-blue-400 rounded-md transition-colors cursor-pointer"
-                            title="Download PDF (With Header & Footer)"
-                          >
-                            <Download className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Option 1B: Print Receipt (Without Header / Letterhead) */}
-                    <div className="bg-white dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-500 rounded-xl transition-all shadow-xs overflow-hidden">
-                      <div className="p-3 flex items-center justify-between gap-2">
-                        <div
-                          onClick={() => {
-                            setModalPreviewType("receipt-letterhead");
-                            handlePrintReceipt(null, false);
-                          }}
-                          className="flex items-center gap-2.5 flex-1 cursor-pointer"
-                        >
-                          <FileText className="w-5 h-5 text-slate-700 dark:text-slate-300 shrink-0" />
-                          <div className="text-left">
-                            <div className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-200">
-                              Receipt (No Header)
-                            </div>
-                            <div className="text-[10.5px] font-normal text-slate-400">
-                              Clearance for pre-printed letterhead • Duplex (Front + Back)
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModalPreviewType("receipt-letterhead");
-                              handlePrintReceipt(null, false);
-                            }}
-                            className="px-2.5 py-1 text-[11px] font-bold text-white bg-slate-700 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
-                            title="Print in-page without Header (Letterhead)"
-                          >
-                            Print
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (savedRecord?._id) {
-                                window.open(
-                                  getApiUrl(
-                                    `/api/admin/registrations/${savedRecord._id}/receipt-pdf?header=false&download=true`,
-                                  ),
-                                  "_blank",
-                                );
-                              }
-                            }}
-                            className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-md transition-colors cursor-pointer"
-                            title="Download PDF without Header (Letterhead)"
-                          >
-                            <Download className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Option 2: Print Sample Labels (Exact 50x15mm) */}
-                    <div className="bg-white dark:bg-slate-800 border-2 border-emerald-400/80 hover:border-emerald-500 rounded-xl transition-all shadow-xs overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() => handlePrintLabels(0)}
-                        className="w-full py-2.5 px-3.5 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 transition-all active:scale-[0.99] flex items-center justify-between cursor-pointer"
-                        title="Print 50×15mm Sample Label"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Printer className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          <div className="text-left">
-                            <div className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
-                              <span>Print Sample Label</span>
-                              <span className="text-[10px] bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-extrabold px-1.5 py-0.5 rounded">
-                                50×15mm
-                              </span>
-                            </div>
-                            <div className="text-[11px] font-normal text-slate-400">
-                              Standard 0° • Single sticker with all tests
-                            </div>
-                          </div>
-                        </div>
-                        <span className="text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 rounded-md shadow-xs transition-colors">
-                          Print
-                        </span>
-                      </button>
-                    </div>
-
-                    {/* Option 3: Thermal Transfer Label */}
-                    <button
-                      onClick={() => {
-                        if (savedRecord.sampleTransfer) {
-                          window.open(
-                            getApiUrl(
-                              `/api/admin/registrations/${savedRecord._id}/transfer-label-pdf`,
-                            ),
-                            "_blank",
-                          );
-                        } else {
-                          setIsTransferModalOpen(true);
-                        }
-                      }}
-                      className="w-full py-3 px-3.5 bg-white dark:bg-slate-800 hover:bg-amber-50/70 dark:hover:bg-amber-950/30 border-2 border-amber-400/80 hover:border-amber-500 rounded-xl text-amber-600 dark:text-amber-400 transition-all active:scale-[0.98] flex items-center gap-3 cursor-pointer shadow-xs"
-                    >
+                <div className="space-y-3">
+                  {/* Thermal Transfer Label */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (savedRecord.sampleTransfer) {
+                        window.open(
+                          getApiUrl(
+                            `/api/admin/registrations/${savedRecord._id}/transfer-label-pdf`,
+                          ),
+                          "_blank",
+                        );
+                      } else {
+                        setIsTransferModalOpen(true);
+                      }
+                    }}
+                    className="w-full py-3.5 px-4 bg-white dark:bg-slate-800 hover:bg-amber-50/70 dark:hover:bg-amber-950/30 border-2 border-amber-400/80 hover:border-amber-500 rounded-xl text-amber-600 dark:text-amber-400 transition-all active:scale-[0.99] flex items-center justify-between gap-3 cursor-pointer shadow-xs"
+                  >
+                    <div className="flex items-center gap-3">
                       <Printer className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
                       <div className="text-left">
-                        <div className="font-bold text-xs sm:text-sm">
+                        <div className="font-bold text-sm">
                           Thermal Transfer Label
                         </div>
                         <div className="text-[11px] font-normal text-slate-400">
-                          Outsource dispatch barcode label
+                          Outsource dispatch barcode label (100×150mm)
                         </div>
                       </div>
-                    </button>
+                    </div>
+                    <span className="text-[11px] font-bold px-2.5 py-1 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+                      Open PDF
+                    </span>
+                  </button>
 
-                    {/* Option 4: Edit Transfer / Transfer Sample */}
-                    <button
-                      onClick={() => setIsTransferModalOpen(true)}
-                      className="w-full py-3 px-3.5 bg-white dark:bg-slate-800 hover:bg-purple-50/70 dark:hover:bg-purple-950/30 border-2 border-purple-400/80 hover:border-purple-500 rounded-xl text-purple-600 dark:text-purple-400 transition-all active:scale-[0.98] flex items-center gap-3 cursor-pointer shadow-xs"
-                    >
+                  {/* Edit Transfer */}
+                  <button
+                    type="button"
+                    onClick={() => setIsTransferModalOpen(true)}
+                    className="w-full py-3.5 px-4 bg-white dark:bg-slate-800 hover:bg-purple-50/70 dark:hover:bg-purple-950/30 border-2 border-purple-400/80 hover:border-purple-500 rounded-xl text-purple-600 dark:text-purple-400 transition-all active:scale-[0.99] flex items-center justify-between gap-3 cursor-pointer shadow-xs"
+                  >
+                    <div className="flex items-center gap-3">
                       <Truck className="w-5 h-5 text-purple-600 dark:text-purple-400 shrink-0" />
                       <div className="text-left">
-                        <div className="font-bold text-xs sm:text-sm">
+                        <div className="font-bold text-sm">
                           {savedRecord.sampleTransfer
                             ? "Edit Transfer"
                             : "Transfer Sample"}
                         </div>
                         <div className="text-[11px] font-normal text-slate-400">
-                          Logistics dispatch details
+                          {savedRecord.sampleTransfer?.referenceLab
+                            ? `Destination: ${savedRecord.sampleTransfer.referenceLab}`
+                            : "Configure reference lab & dispatch details"}
                         </div>
                       </div>
+                    </div>
+                    <span className="text-[11px] font-bold px-2.5 py-1 rounded-md bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300">
+                      Edit
+                    </span>
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReceipt(false);
+                      fetchRegistrations();
+                    }}
+                    className="px-5 py-2 bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition-all cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+            /* 2-Column Layout for Sample Label Mode after Confirming Tests */
+            <div className="flex-1 flex flex-col md:flex-row overflow-hidden bg-slate-100 dark:bg-slate-950">
+              {/* LEFT PANEL: Sample Label Print + Done Actions */}
+              <div className="w-full md:w-[320px] lg:w-[340px] p-3 sm:p-4 bg-slate-50/90 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 print:hidden flex flex-col justify-between h-full overflow-hidden shrink-0">
+                <div className="space-y-3">
+                  <div>
+                    <div className="text-xs font-black tracking-wider text-slate-500 uppercase">
+                      SAMPLE LABEL PRINTING
+                    </div>
+                    <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
+                      Tests saved successfully. Print the 50×15mm sample tube label below.
+                    </p>
+                  </div>
+
+                  {/* Print Sample Label (Exact 50x15mm) */}
+                  <div className="bg-white dark:bg-slate-800 border-2 border-emerald-400/80 hover:border-emerald-500 rounded-xl transition-all shadow-xs overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => handlePrintLabels(0)}
+                      className="w-full py-3 px-3.5 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 transition-all active:scale-[0.99] flex items-center justify-between cursor-pointer"
+                      title="Print 50×15mm Sample Label"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Printer className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <div className="text-left">
+                          <div className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
+                            <span>Print Sample Label</span>
+                            <span className="text-[10px] bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-extrabold px-1.5 py-0.5 rounded">
+                              50×15mm
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-normal text-slate-400">
+                            Standard 0° • Single sticker with all tests
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 rounded-md shadow-xs transition-colors">
+                        Print
+                      </span>
                     </button>
                   </div>
                 </div>
 
-                {/* Always-visible Pinned Bottom Action Buttons */}
+                {/* Pinned Bottom Action Buttons */}
                 <div className="pt-2 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0 bg-slate-50/90 dark:bg-slate-900">
-                  {/* Divider OR */}
-                  <div className="relative flex items-center">
-                    <div className="flex-grow border-t border-slate-200 dark:border-slate-700"></div>
-                    <span className="shrink mx-3 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">
-                      OR
-                    </span>
-                    <div className="flex-grow border-t border-slate-200 dark:border-slate-700"></div>
-                  </div>
-
-                  {/* Register Next Patient */}
                   <button
                     type="button"
                     onClick={() => {
@@ -5890,7 +5949,6 @@ const PatientRegistrationForm: React.FC = () => {
                     <span>+ Register Next Patient</span>
                   </button>
 
-                  {/* Done / Complete Registration */}
                   <button
                     type="button"
                     onClick={() => {
@@ -5907,142 +5965,78 @@ const PatientRegistrationForm: React.FC = () => {
                 </div>
               </div>
 
-              {/* RIGHT PANEL: Instant HTML Preview */}
+              {/* RIGHT PANEL: Sample Label Preview */}
               <div className="flex-1 p-2.5 sm:p-3 bg-slate-100 dark:bg-slate-950 flex flex-col overflow-hidden h-full">
-                {/* Preview Selector Tabs */}
                 <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setModalPreviewType("receipt")}
-                      className={cn(
-                        "px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
-                        modalPreviewType === "receipt"
-                          ? "bg-blue-600 text-white shadow-xs"
-                          : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700",
-                      )}
-                    >
-                      Receipt (With Header)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setModalPreviewType("receipt-letterhead")}
-                      className={cn(
-                        "px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
-                        modalPreviewType === "receipt-letterhead"
-                          ? "bg-blue-600 text-white shadow-xs"
-                          : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700",
-                      )}
-                    >
-                      Receipt (No Header)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setModalPreviewType("label")}
-                      className={cn(
-                        "px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer",
-                        modalPreviewType === "label"
-                          ? "bg-emerald-600 text-white shadow-xs"
-                          : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700",
-                      )}
-                    >
-                      Sample Label (50×15mm)
-                    </button>
-                  </div>
+                  <span className="px-3 py-1 text-xs font-bold rounded-lg bg-emerald-600 text-white shadow-xs">
+                    Sample Label (50×15mm)
+                  </span>
                   <span className="text-[11px] font-semibold text-slate-400 hidden sm:inline">
-                    {modalPreviewType === "receipt"
-                      ? "A4 Patient Bill (Official Header & Footer)"
-                      : modalPreviewType === "receipt-letterhead"
-                      ? "A4 Patient Bill (Pre-printed Letterhead Clearance)"
-                      : "Seznik 50×15mm Label Preview"}
+                    Seznik 50×15mm Label Preview
                   </span>
                 </div>
 
                 <div className="flex-1 overflow-hidden relative rounded-xl border border-slate-200 dark:border-slate-800 bg-white">
-                  {modalPreviewType === "receipt" ? (
-                    <iframe
-                      key={`receipt-header-${savedRecord._id}`}
-                      src={getApiUrl(
-                        `/api/admin/registrations/${savedRecord._id}/receipt-html?v=${savedRecord._id}&header=true`,
-                      )}
-                      className="w-full h-full rounded-xl border-none shadow-sm bg-white"
-                      title="Patient Receipt Preview (With Header)"
-                    />
-                  ) : modalPreviewType === "receipt-letterhead" ? (
-                    <iframe
-                      key={`receipt-letterhead-${savedRecord._id}`}
-                      src={getApiUrl(
-                        `/api/admin/registrations/${savedRecord._id}/receipt-html?v=${savedRecord._id}&header=false`,
-                      )}
-                      className="w-full h-full rounded-xl border-none shadow-sm bg-white"
-                      title="Patient Receipt Preview (No Header / Letterhead)"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 overflow-y-auto">
-                      {/* Top Header Bar */}
-                      <div className="w-full flex items-center justify-between bg-white dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs mb-2.5 gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                            Format:
-                          </span>
-                          <span className="px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[11px] font-black border border-emerald-300 dark:border-emerald-800">
-                            50mm × 15mm Standard (0°)
-                          </span>
-                        </div>
-
-                        {/* Top Direct Print Button */}
-                        <button
-                          type="button"
-                          onClick={() => handlePrintLabels(0)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer ml-auto"
-                          title="Print 50×15mm Sample Label"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>Print Label</span>
-                        </button>
+                  <div className="w-full h-full flex flex-col items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 overflow-y-auto">
+                    <div className="w-full flex items-center justify-between bg-white dark:bg-slate-800 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs mb-2.5 gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Format:
+                        </span>
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[11px] font-black border border-emerald-300 dark:border-emerald-800">
+                          50mm × 15mm Standard (0°)
+                        </span>
                       </div>
 
-                      {/* Live 50x15mm Preview Card */}
-                      <div className="flex flex-col items-center justify-center my-auto py-2">
-                        <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5 flex items-center gap-2">
-                          <span>Live 50mm × 15mm Sticker Preview</span>
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-black border border-emerald-300 dark:border-emerald-800">
-                            0° Standard (Single Sticker)
-                          </span>
-                        </div>
-                        <iframe
-                          key={`${savedRecord?._id || "modal-label"}-${savedRecord?.patientName || ""}-${savedRecord?.tests?.length || 0}`}
-                          srcDoc={generateBottleLabelHTML(savedRecord, 0, true)}
-                          style={{
-                            width: "355px",
-                            height: "108px",
-                          }}
-                          className="rounded-lg border-2 border-emerald-500 shadow-md bg-white overflow-hidden transition-all duration-300"
-                          title="Sample Label Live Preview"
-                        />
-                      </div>
-
-                      {/* Primary Print Button */}
-                      <div className="w-full space-y-2 mt-2">
-                        <button
-                          type="button"
-                          onClick={() => handlePrintLabels(0)}
-                          className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-xs sm:text-sm rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <Printer className="w-4 h-4" />
-                          <span>Print Sample Label (50×15mm)</span>
-                        </button>
-                      </div>
-
-                      {/* Instructions Alert Banner */}
-                      <div className="w-full p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-lg text-emerald-900 dark:text-emerald-200 text-[11px] font-semibold text-center mt-2">
-                        💡 Label Size: <strong>50mm × 15mm</strong> (0° Standard). All tests are printed on this single tube sticker. In Chrome Print Dialog, set <strong>Margins: None</strong>.
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handlePrintLabels(0)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-all active:scale-95 cursor-pointer ml-auto"
+                        title="Print 50×15mm Sample Label"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Print Label</span>
+                      </button>
                     </div>
-                  )}
+
+                    <div className="flex flex-col items-center justify-center my-auto py-2">
+                      <div className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5 flex items-center gap-2">
+                        <span>Live 50mm × 15mm Sticker Preview</span>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-black border border-emerald-300 dark:border-emerald-800">
+                          0° Standard (Single Sticker)
+                        </span>
+                      </div>
+                      <iframe
+                        key={`${savedRecord?._id || "modal-label"}-${savedRecord?.patientName || ""}-${savedRecord?.tests?.length || 0}`}
+                        srcDoc={generateBottleLabelHTML(savedRecord, 0, true)}
+                        style={{
+                          width: "355px",
+                          height: "108px",
+                        }}
+                        className="rounded-lg border-2 border-emerald-500 shadow-md bg-white overflow-hidden transition-all duration-300"
+                        title="Sample Label Live Preview"
+                      />
+                    </div>
+
+                    <div className="w-full space-y-2 mt-2">
+                      <button
+                        type="button"
+                        onClick={() => handlePrintLabels(0)}
+                        className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-xs sm:text-sm rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4" />
+                        <span>Print Sample Label (50×15mm)</span>
+                      </button>
+                    </div>
+
+                    <div className="w-full p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-lg text-emerald-900 dark:text-emerald-200 text-[11px] font-semibold text-center mt-2">
+                      💡 Label Size: <strong>50mm × 15mm</strong> (0° Standard). All tests are printed on this single tube sticker. In Chrome Print Dialog, set <strong>Margins: None</strong>.
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -6400,9 +6394,8 @@ const PatientRegistrationForm: React.FC = () => {
           fetchRegistrations();
         }}
         onPrintReceipt={(rec) => {
-          setSavedRecord(rec);
-          setPrintType("receipt");
-          setShowReceipt(true);
+          setReportModalRecord(rec);
+          setIsReportModalOpen(true);
         }}
       />
       {/* Official Pathology Report Modal */}

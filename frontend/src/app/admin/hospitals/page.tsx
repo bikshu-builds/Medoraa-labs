@@ -6,6 +6,7 @@ import { Activity, Search, Plus, X, Edit, Trash2, Loader2 } from "lucide-react";
 interface HospitalItem {
   _id: string;
   hospitalName: string;
+  code?: string;
   branch?: string;
   pocName?: string;
   telephoneNumber: string;
@@ -32,6 +33,7 @@ export default function AdminHospitalsPage() {
 
   // Form states
   const [hospitalName, setHospitalName] = useState("");
+  const [hospitalCode, setHospitalCode] = useState("");
   const [branch, setBranch] = useState("");
   const [pocName, setPocName] = useState("");
   const [telephoneNumber, setTelephoneNumber] = useState("");
@@ -89,6 +91,7 @@ export default function AdminHospitalsPage() {
         },
         body: JSON.stringify({
           hospitalName,
+          code: hospitalCode.trim().toUpperCase(),
           branch,
           pocName,
           telephoneNumber,
@@ -110,6 +113,8 @@ export default function AdminHospitalsPage() {
         setIsAddOpen(false);
         resetForm();
         loadHospitals();
+      } else {
+        alert(data.message || "Failed to save hospital");
       }
     } catch (err) {
       console.error("Failed saving hospital", err);
@@ -121,6 +126,7 @@ export default function AdminHospitalsPage() {
   const resetForm = () => {
     setEditingHospital(null);
     setHospitalName("");
+    setHospitalCode("");
     setBranch("");
     setPocName("");
     setTelephoneNumber("");
@@ -137,6 +143,7 @@ export default function AdminHospitalsPage() {
   const handleEditClick = (hosp: HospitalItem) => {
     setEditingHospital(hosp);
     setHospitalName(hosp.hospitalName || "");
+    setHospitalCode(hosp.code || "");
     setBranch(hosp.branch || "");
     setPocName(hosp.pocName || "");
     setTelephoneNumber(hosp.telephoneNumber || "");
@@ -168,6 +175,8 @@ export default function AdminHospitalsPage() {
       const data = await res.json();
       if (data.success) {
         loadHospitals();
+      } else {
+        alert(data.message || "Failed to delete hospital");
       }
     } catch (err) {
       console.error("Failed deleting hospital", err);
@@ -249,7 +258,14 @@ export default function AdminHospitalsPage() {
                     className="hover:bg-slate-50/80 transition-colors"
                   >
                     <td className="py-3 px-6 text-sm font-bold text-slate-900">
-                      <div>{hosp.hospitalName}</div>
+                      <div className="flex items-center gap-2">
+                        <span>{hosp.hospitalName}</span>
+                        {hosp.code && (
+                          <span className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded uppercase">
+                            {hosp.code}
+                          </span>
+                        )}
+                      </div>
                       {hosp.branch && (
                         <div className="text-[11px] font-medium text-slate-500 mt-0.5">
                           Branch: {hosp.branch}
@@ -335,6 +351,21 @@ export default function AdminHospitalsPage() {
                             setHospitalName(capitalizeWords(e.target.value))
                           }
                           className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded text-sm focus:ring-2 focus:ring-slate-900 focus:border-slate-900 outline-none transition-all"
+                          required
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-sm font-bold text-slate-700">
+                          Unique Hospital Code *
+                        </label>
+                        <input
+                          type="text"
+                          value={hospitalCode}
+                          onChange={(e) =>
+                            setHospitalCode(e.target.value.replace(/\s+/g, ""))
+                          }
+                          placeholder="e.g. NA"
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded text-sm font-mono font-bold focus:ring-2 focus:ring-slate-900 focus:border-slate-900 outline-none transition-all"
                           required
                         />
                       </div>

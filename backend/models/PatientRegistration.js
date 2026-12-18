@@ -43,11 +43,12 @@ const patientRegistrationSchema = new mongoose.Schema(
     },
     mobileNumber: {
       type: String,
-      required: true,
       trim: true,
+      default: "",
       validate: {
         validator: function (v) {
           const raw = String(v || "").trim();
+          if (!raw) return true;
           const digits = raw.replace(/\D/g, "");
           return /^[\d\s-]+$/.test(raw) && digits.length >= 8 && digits.length <= 13;
         },

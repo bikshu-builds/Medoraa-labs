@@ -246,7 +246,7 @@ exports.addRegistration = async (req, res) => {
       patientName,
       age,
       gender,
-      mobileNumber,
+      mobileNumber: mobileNumber ? String(mobileNumber).trim() : "",
       address,
       referredBy,
       sampleDrawnBy,

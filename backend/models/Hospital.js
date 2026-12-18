@@ -8,6 +8,15 @@ const hospitalSchema = new mongoose.Schema(
       trim: true,
     },
 
+    code: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
+
     branch: {
       type: String,
       trim: true,

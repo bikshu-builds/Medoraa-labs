@@ -11,6 +11,7 @@ interface DoctorModalProps {
     onSave: (doctorData: Partial<Doctor>) => Promise<void>;
     doctor?: Doctor | null;
     onHospitalAdded?: () => void;
+    hospitals?: any[];
 }
 
 interface FormDataType extends Partial<Omit<Doctor, 'referralPercentage'>> {
@@ -18,7 +19,7 @@ interface FormDataType extends Partial<Omit<Doctor, 'referralPercentage'>> {
     referralPercentage?: number | string;
 }
 
-const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doctor, onHospitalAdded }) => {
+const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doctor, onHospitalAdded, hospitals: hospitalsProp }) => {
     const [formData, setFormData] = useState<FormDataType>({
         doctorName: "",
         affiliationType: "HOSPITAL",
@@ -44,9 +45,11 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
     // Local select states for cascaded dropdowns
     const [selectedHospitalName, setSelectedHospitalName] = useState("");
     const [selectedBranchId, setSelectedBranchId] = useState("");
+    const [predictedDoctorCode, setPredictedDoctorCode] = useState("");
     const [isAddingHospital, setIsAddingHospital] = useState(false);
     const [newHospitalData, setNewHospitalData] = useState({
         hospitalName: "",
+        code: "",
         branch: "",
         pocName: "",
         telephoneNumber: "",
@@ -81,6 +84,10 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
             setError("Hospital Name is required to add a new hospital");
             return;
         }
+        if (!newHospitalData.code.trim()) {
+            setError("Unique Hospital Code is required to add a new hospital");
+            return;
+        }
         if (!newHospitalData.branch.trim()) {
             setError("Branch is required to add a new hospital");
             return;
@@ -106,6 +113,7 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
                 },
                 body: JSON.stringify({
                     hospitalName: newHospitalData.hospitalName,
+                    code: newHospitalData.code.trim().toUpperCase(),
                     branch: newHospitalData.branch,
                     pocName: newHospitalData.pocName,
                     telephoneNumber: newHospitalData.telephoneNumber,
@@ -140,6 +148,7 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
             setIsAddingHospital(false);
             setNewHospitalData({
                 hospitalName: "",
+                code: "",
                 branch: "",
                 pocName: "",
                 telephoneNumber: "",
@@ -165,6 +174,13 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
     };
 
     useEffect(() => {
+        if (Array.isArray(hospitalsProp)) {
+            setHospitals(hospitalsProp);
+        }
+    }, [hospitalsProp]);
+
+    useEffect(() => {
+        if (!isOpen) return;
         const fetchHospitals = async () => {
             try {
                 const token = localStorage.getItem("adminToken");
@@ -180,7 +196,7 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
             }
         };
         fetchHospitals();
-    }, []);
+    }, [isOpen]);
 
     useEffect(() => {
         if (doctor) {
@@ -241,6 +257,7 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
         setIsAddingHospital(false);
         setNewHospitalData({
             hospitalName: "",
+            code: "",
             branch: "",
             pocName: "",
             telephoneNumber: "",
@@ -254,7 +271,46 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
         });
         setNewHospitalLabs([""]);
         setError("");
-    }, [doctor, isOpen, hospitals]);
+    }, [doctor, isOpen]);
+
+    useEffect(() => {
+        if (!isOpen || !doctor || doctor.affiliationType === "LAB" || hospitals.length === 0) return;
+        const hospId = (typeof doctor.hospitalId === 'object' && doctor.hospitalId !== null)
+            ? (doctor.hospitalId as any)._id
+            : (doctor.hospitalId || "");
+        if (!hospId) return;
+        const foundHosp = hospitals.find(h => h._id === hospId);
+        if (foundHosp && !selectedHospitalName) {
+            setSelectedHospitalName(foundHosp.hospitalName || "");
+            setSelectedBranchId(hospId);
+        }
+    }, [hospitals, doctor, isOpen, selectedHospitalName]);
+
+    useEffect(() => {
+        if (!isOpen || doctor) {
+            setPredictedDoctorCode("");
+            return;
+        }
+        let cancelled = false;
+        const fetchPreviewCode = async () => {
+            try {
+                const token = localStorage.getItem("adminToken");
+                const qs = new URLSearchParams({ affiliationType: "HOSPITAL" });
+                if (selectedBranchId) qs.set("hospitalId", selectedBranchId);
+                const res = await fetch(getApiUrl(`/api/admin/doctors/next-code?${qs.toString()}`), {
+                    headers: { "Authorization": `Bearer ${token}` }
+                });
+                const data = await res.json();
+                if (!cancelled && data.success && data.data?.nextDoctorCode) {
+                    setPredictedDoctorCode(data.data.nextDoctorCode);
+                }
+            } catch {
+                // ignore preview error
+            }
+        };
+        fetchPreviewCode();
+        return () => { cancelled = true; };
+    }, [isOpen, doctor, selectedBranchId]);
 
     if (!isOpen) return null;
 
@@ -277,6 +333,9 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
                 if (!newHospitalData.hospitalName.trim()) {
                     throw new Error("Hospital Name is required to add a new hospital");
                 }
+                if (!newHospitalData.code.trim()) {
+                    throw new Error("Unique Hospital Code is required to add a new hospital");
+                }
                 if (!newHospitalData.branch.trim()) {
                     throw new Error("Branch is required to add a new hospital");
                 }
@@ -289,6 +348,7 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
                     },
                     body: JSON.stringify({
                         hospitalName: newHospitalData.hospitalName,
+                        code: newHospitalData.code.trim().toUpperCase(),
                         branch: newHospitalData.branch,
                         pocName: newHospitalData.pocName,
                         telephoneNumber: newHospitalData.telephoneNumber,
@@ -346,7 +406,11 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
                             {doctor ? "Update Partner Details" : "Onboard Medical Partner"}
                         </h2>
                         <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
-                            {doctor && doctor.doctorCode ? `Ref: ${doctor.doctorCode}` : "New Doctor Registration"}
+                            {doctor && doctor.doctorCode
+                                ? `Ref: ${doctor.doctorCode}`
+                                : predictedDoctorCode
+                                    ? `Reg No Preview: ${predictedDoctorCode}`
+                                    : "New Doctor Registration"}
                         </p>
                     </div>
                     <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-all">
@@ -391,6 +455,18 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
                                                     value={newHospitalData.hospitalName}
                                                     onChange={(e) => setNewHospitalData(prev => ({ ...prev, hospitalName: e.target.value }))}
                                                     className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded text-xs font-medium focus:ring-1 focus:ring-blue-500 outline-none text-slate-800"
+                                                />
+                                            </div>
+
+                                            <div className="space-y-1">
+                                                <label className="text-[11px] font-bold text-slate-700">Unique Hospital Code *</label>
+                                                <input
+                                                    type="text"
+                                                    required={isAddingHospital}
+                                                    placeholder="e.g. NA (Unique Code)"
+                                                    value={newHospitalData.code}
+                                                    onChange={(e) => setNewHospitalData(prev => ({ ...prev, code: e.target.value.replace(/\s+/g, "") }))}
+                                                    className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded text-xs font-mono font-bold focus:ring-1 focus:ring-blue-500 outline-none text-slate-800"
                                                 />
                                             </div>
 
@@ -697,13 +773,12 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
                                     <h3 className="text-[10px] font-black text-blue-600 uppercase tracking-[0.2em] mb-4">Contact & Communication</h3>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                         <div className="space-y-2">
-                                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Mobile Number (*)</label>
+                                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Mobile Number</label>
                                             <div className="relative">
                                                 <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                                                 <input 
                                                     type="tel" 
                                                     placeholder="+91 00000 00000" 
-                                                    required
                                                     value={formData.mobileNumber}
                                                     onChange={(e) => setFormData({...formData, mobileNumber: e.target.value.replace(/\D/g, "").slice(0, 10)})}
                                                     className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm font-medium focus:ring-1 focus:ring-blue-500 outline-none transition-all"
@@ -711,29 +786,17 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
                                             </div>
                                         </div>
                                         <div className="space-y-2">
-                                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Email Address (*)</label>
+                                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Email Address</label>
                                             <div className="relative">
                                                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                                                 <input 
                                                     type="email" 
                                                     placeholder="doctor@medoraa.com" 
-                                                    required
                                                     value={formData.email}
                                                     onChange={(e) => setFormData({...formData, email: e.target.value})}
                                                     className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm font-medium focus:ring-1 focus:ring-blue-500 outline-none transition-all"
                                                 />
                                             </div>
-                                        </div>
-                                        <div className="space-y-2">
-                                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Report Delivery Method</label>
-                                            <select 
-                                                value={formData.reportDeliveryMethod}
-                                                onChange={(e) => setFormData({...formData, reportDeliveryMethod: e.target.value as any})}
-                                                className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm font-bold text-slate-700 outline-none focus:ring-1 focus:ring-blue-500 appearance-none"
-                                            >
-                                                <option value="MAIL">Direct Email (MAIL)</option>
-                                                <option value="WHATSAPP">WhatsApp Message</option>
-                                            </select>
                                         </div>
                                         <div className="space-y-2">
                                             <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Account Status</label>
@@ -753,19 +816,6 @@ const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose, onSave, doct
                                 <div className="md:col-span-2 pt-2 border-t border-slate-100 mt-4">
                                     <h3 className="text-[10px] font-black text-blue-600 uppercase tracking-[0.2em] mb-4">Referral Agreement Details</h3>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                        <div className="space-y-2">
-                                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Referral Percentage (%) (*)</label>
-                                            <input 
-                                                type="number" 
-                                                required
-                                                min="0"
-                                                max="100"
-                                                placeholder="e.g. 15"
-                                                value={formData.referralPercentage ?? ""}
-                                                onChange={(e) => setFormData({...formData, referralPercentage: e.target.value})}
-                                                className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm font-medium focus:ring-1 focus:ring-blue-500 outline-none transition-all"
-                                            />
-                                        </div>
                                         <div className="space-y-2">
                                             <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Time Period Type (*)</label>
                                             <select 

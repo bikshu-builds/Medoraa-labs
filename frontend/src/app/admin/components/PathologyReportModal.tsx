@@ -1,6 +1,6 @@
 "use client";
-import React, { useState } from "react";
-import { Download, X, FileText, Check, Printer, CheckCircle2, ShieldCheck } from "lucide-react";
+import React, { useState, useEffect } from "react";
+import { Download, X, FileText, Check, Printer, ShieldCheck, Receipt } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getApiUrl } from "@/lib/api";
 import { printPdfDirect } from "@/lib/pdfPrinter";
@@ -44,15 +44,19 @@ interface PathologyReportModalProps {
     onClose: () => void;
 }
 
-export default function PathologyReportModal({ record, isOpen, onClose }: PathologyReportModalProps) {
-    const [previewType, setPreviewType] = useState<"with-header" | "no-header">("with-header");
+type ModalPreviewMode =
+    | "report-with-header"
+    | "report-no-header"
+    | "receipt-with-header"
+    | "receipt-no-header";
 
-    if (!isOpen || !record) return null;
+export default function PathologyReportModal({ record, isOpen, onClose }: PathologyReportModalProps) {
+    const [previewType, setPreviewType] = useState<ModalPreviewMode>("report-with-header");
 
     // Filter tests that have entered results
-    const allResults = (record.testResults && record.testResults.length > 0)
+    const allResults = (record?.testResults && record.testResults.length > 0)
         ? record.testResults
-        : ((record.tests && record.tests.length > 0)
+        : ((record?.tests && record.tests.length > 0)
             ? record.tests.map((t: any) => ({
                 testId: typeof t === "object" ? t._id : t,
                 testName: typeof t === "string" ? t : (t.testName || t.name || "Diagnostic Parameter"),
@@ -69,9 +73,21 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
         (tr: any) => tr.resultValue && String(tr.resultValue).trim() !== "" && String(tr.resultValue).trim() !== "—"
     );
 
-    // Direct download helper (triggers browser download without opening blank tabs)
-    const handleDownload = (withHeader: boolean) => {
+    const isReportAuthorized = record?.authorizationStatus === "AUTHORIZED" && enteredResults.length > 0;
+
+    useEffect(() => {
+        if (isOpen && record) {
+            setPreviewType(isReportAuthorized ? "report-with-header" : "receipt-with-header");
+        }
+    }, [isOpen, record?._id, isReportAuthorized]);
+
+    if (!isOpen || !record) return null;
+
+    // Direct download helper for both reports and receipts
+    const handleDownload = (docKind: "report" | "receipt", withHeader: boolean) => {
         if (!record?._id) return;
+        if (docKind === "report" && !isReportAuthorized) return;
+
         const safeName =
             String(record.patientName || "patient")
                 .trim()
@@ -84,9 +100,10 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
             parts.length >= 2 && parts[parts.length - 1]
                 ? parts[parts.length - 1]
                 : (regNo || String(record._id));
-        const downloadName = `report-${safeName}-${totalCount}${withHeader ? "" : "-letterhead"}.pdf`;
+        const downloadName = `${docKind}-${safeName}-${totalCount}${withHeader ? "" : "-letterhead"}.pdf`;
 
-        const pdfUrl = getApiUrl(`/api/admin/registrations/${record._id}/pdf?header=${withHeader}&download=true`);
+        const endpoint = docKind === "receipt" ? "receipt-pdf" : "pdf";
+        const pdfUrl = getApiUrl(`/api/admin/registrations/${record._id}/${endpoint}?header=${withHeader}&download=true`);
         const link = document.createElement("a");
         link.href = pdfUrl;
         link.setAttribute("download", downloadName);
@@ -95,10 +112,13 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
         document.body.removeChild(link);
     };
 
-    // Print PDF using the exact same duplex PDF generated for Download
-    const handlePrint = async (withHeader: boolean) => {
+    // Direct print helper for both reports and receipts
+    const handlePrint = async (docKind: "report" | "receipt", withHeader: boolean) => {
         if (!record?._id) return;
-        const pdfUrl = getApiUrl(`/api/admin/registrations/${record._id}/pdf?header=${withHeader}&autoprint=true&t=${Date.now()}`);
+        if (docKind === "report" && !isReportAuthorized) return;
+
+        const endpoint = docKind === "receipt" ? "receipt-pdf" : "pdf";
+        const pdfUrl = getApiUrl(`/api/admin/registrations/${record._id}/${endpoint}?header=${withHeader}&autoprint=true&t=${Date.now()}`);
         await printPdfDirect(pdfUrl);
     };
 
@@ -111,12 +131,13 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
         }
     }
 
-    const currentWithHeader = previewType === "with-header";
+    const activeDocKind: "report" | "receipt" = previewType.startsWith("receipt") ? "receipt" : "report";
+    const currentWithHeader = previewType.endsWith("with-header");
+    const activePdfEndpoint = activeDocKind === "receipt" ? "receipt-pdf" : "pdf";
 
     return (
-        <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-[200] flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-200">
-            {/* Modal Container */}
-            <div className="bg-white dark:bg-slate-900 text-slate-800 dark:text-white rounded-2xl shadow-2xl w-full max-w-5xl lg:max-w-6xl overflow-hidden flex flex-col h-[88vh] max-h-[92vh] border border-slate-200 dark:border-slate-800">
+        <div className="fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-[120] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
+            <div className="bg-white dark:bg-slate-900 text-slate-800 dark:text-white rounded-2xl shadow-2xl w-full max-w-6xl overflow-hidden flex flex-col h-[90vh] max-h-[92vh] border border-slate-200 dark:border-slate-800">
                 
                 {/* Modal Header */}
                 <div className="flex items-center justify-between px-5 py-3.5 bg-slate-900 text-white border-b border-slate-800 shrink-0">
@@ -127,7 +148,7 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                         <div>
                             <div className="flex items-center gap-2">
                                 <h3 className="text-sm font-extrabold tracking-wide uppercase">
-                                    Official Pathology Report
+                                    Official Pathology Report &amp; Receipt
                                 </h3>
                                 <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-800 text-blue-400 border border-slate-700">
                                     {record.registrationNumber}
@@ -142,10 +163,16 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                     </div>
 
                     <div className="flex items-center gap-3">
-                        <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800/80">
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            Authorized
-                        </span>
+                        {isReportAuthorized ? (
+                            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800/80">
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Authorized
+                            </span>
+                        ) : (
+                            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-950/80 text-amber-300 border border-amber-800/80">
+                                Report Pending Authorization
+                            </span>
+                        )}
 
                         <button
                             type="button"
@@ -163,29 +190,34 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                     
                     {/* LEFT PANEL: Action Cards & Information */}
                     <div className="w-full md:w-[340px] lg:w-[360px] p-4 sm:p-5 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between overflow-y-auto space-y-4 shrink-0">
-                        <div className="space-y-4">
+                        <div className="space-y-3">
                             <div>
                                 <div className="text-[11px] font-extrabold tracking-wider text-slate-500 uppercase">
                                     REPORT DOWNLOAD &amp; PRINT OPTIONS
                                 </div>
                                 <p className="text-xs text-slate-500 mt-0.5 font-medium">
-                                    Choose your desired format below to download or print
+                                    Choose report or receipt format below to preview, download, or print
                                 </p>
                             </div>
 
                             {/* Option 1: Official Report (With Header & Footer) */}
-                            <div className={cn(
-                                "bg-white dark:bg-slate-800 border-2 rounded-xl transition-all shadow-xs overflow-hidden",
-                                previewType === "with-header"
-                                    ? "border-emerald-500 ring-2 ring-emerald-500/20"
-                                    : "border-slate-200 dark:border-slate-700 hover:border-emerald-400"
-                            )}>
-                                <div className="p-3.5 space-y-2.5">
+                            <div
+                                onClick={() => isReportAuthorized && setPreviewType("report-with-header")}
+                                className={cn(
+                                    "bg-white dark:bg-slate-800 border-2 rounded-xl transition-all shadow-xs overflow-hidden",
+                                    !isReportAuthorized
+                                        ? "opacity-55 border-slate-200 dark:border-slate-700 cursor-not-allowed"
+                                        : previewType === "report-with-header"
+                                            ? "border-emerald-500 ring-2 ring-emerald-500/20 cursor-pointer"
+                                            : "border-slate-200 dark:border-slate-700 hover:border-emerald-400 cursor-pointer"
+                                )}
+                            >
+                                <div className="p-3 space-y-2">
                                     <div className="flex items-center justify-between">
                                         <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 uppercase tracking-wide">
                                             Official Branded
                                         </span>
-                                        {previewType === "with-header" && (
+                                        {previewType === "report-with-header" && (
                                             <span className="text-[11px] font-bold text-emerald-600 flex items-center gap-1">
                                                 <Check className="w-3.5 h-3.5" /> Active Preview
                                             </span>
@@ -196,30 +228,32 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                         <div className="font-extrabold text-sm text-slate-900 dark:text-white">
                                             Report (With Header &amp; Footer)
                                         </div>
-                                        <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                            Includes Medoraa Labs header banner, footer contact details, and watermark. Automatically merged with back design for double-sided printing.
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                            Includes Medoraa Labs header banner, footer, watermark, and back page on download.
                                         </p>
                                     </div>
 
-                                    <div className="flex items-center gap-2 pt-1">
+                                    <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
                                         <button
                                             type="button"
-                                            onClick={() => handleDownload(true)}
-                                            className="flex-1 py-2 px-3 text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                                            title="Download official PDF report with header and footer"
+                                            disabled={!isReportAuthorized}
+                                            onClick={() => handleDownload("report", true)}
+                                            className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                                            title={isReportAuthorized ? "Download official PDF report with header and footer" : "Report available after Pathologist Authorization"}
                                         >
-                                            <Download className="w-4 h-4" />
+                                            <Download className="w-3.5 h-3.5" />
                                             <span>Download PDF</span>
                                         </button>
 
                                         <button
                                             type="button"
+                                            disabled={!isReportAuthorized}
                                             onClick={() => {
-                                                setPreviewType("with-header");
-                                                handlePrint(true);
+                                                setPreviewType("report-with-header");
+                                                handlePrint("report", true);
                                             }}
-                                            className="py-2 px-3 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 active:scale-98 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
-                                            title="Print in-page with header"
+                                            className="py-1.5 px-3 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed active:scale-98 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
+                                            title={isReportAuthorized ? "Print in-page with header" : "Report available after Pathologist Authorization"}
                                         >
                                             <Printer className="w-3.5 h-3.5" />
                                             <span>Print</span>
@@ -228,19 +262,24 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                 </div>
                             </div>
 
-                            {/* Option 2: Pre-Printed Letterhead (No Header) */}
-                            <div className={cn(
-                                "bg-white dark:bg-slate-800 border-2 rounded-xl transition-all shadow-xs overflow-hidden",
-                                previewType === "no-header"
-                                    ? "border-blue-500 ring-2 ring-blue-500/20"
-                                    : "border-slate-200 dark:border-slate-700 hover:border-blue-400"
-                            )}>
-                                <div className="p-3.5 space-y-2.5">
+                            {/* Option 2: Pre-Printed Letterhead Report (No Header) */}
+                            <div
+                                onClick={() => isReportAuthorized && setPreviewType("report-no-header")}
+                                className={cn(
+                                    "bg-white dark:bg-slate-800 border-2 rounded-xl transition-all shadow-xs overflow-hidden",
+                                    !isReportAuthorized
+                                        ? "opacity-55 border-slate-200 dark:border-slate-700 cursor-not-allowed"
+                                        : previewType === "report-no-header"
+                                            ? "border-blue-500 ring-2 ring-blue-500/20 cursor-pointer"
+                                            : "border-slate-200 dark:border-slate-700 hover:border-blue-400 cursor-pointer"
+                                )}
+                            >
+                                <div className="p-3 space-y-2">
                                     <div className="flex items-center justify-between">
                                         <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-400 uppercase tracking-wide">
                                             Letterhead Paper
                                         </span>
-                                        {previewType === "no-header" && (
+                                        {previewType === "report-no-header" && (
                                             <span className="text-[11px] font-bold text-blue-600 flex items-center gap-1">
                                                 <Check className="w-3.5 h-3.5" /> Active Preview
                                             </span>
@@ -251,30 +290,32 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                         <div className="font-extrabold text-sm text-slate-900 dark:text-white">
                                             Report (No Header)
                                         </div>
-                                        <p className="text-[11.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                                             Leaves exact spacing for pre-printed stationary without header, footer, or back page.
                                         </p>
                                     </div>
 
-                                    <div className="flex items-center gap-2 pt-1">
+                                    <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
                                         <button
                                             type="button"
-                                            onClick={() => handleDownload(false)}
-                                            className="flex-1 py-2 px-3 text-xs font-extrabold text-white bg-blue-600 hover:bg-blue-700 active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                                            title="Download PDF without header for letterhead paper"
+                                            disabled={!isReportAuthorized}
+                                            onClick={() => handleDownload("report", false)}
+                                            className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                                            title={isReportAuthorized ? "Download PDF without header for letterhead paper" : "Report available after Pathologist Authorization"}
                                         >
-                                            <Download className="w-4 h-4" />
+                                            <Download className="w-3.5 h-3.5" />
                                             <span>Download PDF</span>
                                         </button>
 
                                         <button
                                             type="button"
+                                            disabled={!isReportAuthorized}
                                             onClick={() => {
-                                                setPreviewType("no-header");
-                                                handlePrint(false);
+                                                setPreviewType("report-no-header");
+                                                handlePrint("report", false);
                                             }}
-                                            className="py-2 px-3 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 active:scale-98 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
-                                            title="Print in-page for letterhead"
+                                            className="py-1.5 px-3 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed active:scale-98 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
+                                            title={isReportAuthorized ? "Print in-page for letterhead" : "Report available after Pathologist Authorization"}
                                         >
                                             <Printer className="w-3.5 h-3.5" />
                                             <span>Print</span>
@@ -282,16 +323,130 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                     </div>
                                 </div>
                             </div>
-                        </div>
 
-                        {/* Duplex Printing Notice Banner */}
-                        <div className="bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-xl p-2.5 text-xs text-emerald-900 dark:text-emerald-200">
-                            <div className="font-bold flex items-center gap-1.5 text-[11.5px]">
-                                <span>📄 Automatic Double-Sided (Duplex) Ready</span>
+                            {/* Divider for Receipt Options */}
+                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                                <div className="text-[11px] font-extrabold tracking-wider text-slate-500 uppercase flex items-center gap-1.5">
+                                    <Receipt className="w-3.5 h-3.5 text-indigo-500" />
+                                    <span>RECEIPT DOWNLOAD &amp; PRINT OPTIONS</span>
+                                </div>
                             </div>
-                            <p className="text-[11px] text-emerald-800 dark:text-emerald-300 mt-0.5">
-                                Every front page is followed by the standard back design. Ensure <strong>&quot;Print on both sides&quot;</strong> (Flip on long edge) is enabled in your printer settings.
-                            </p>
+
+                            {/* Option 3: Receipt (With Header) */}
+                            <div
+                                onClick={() => setPreviewType("receipt-with-header")}
+                                className={cn(
+                                    "bg-white dark:bg-slate-800 border-2 rounded-xl transition-all shadow-xs overflow-hidden cursor-pointer",
+                                    previewType === "receipt-with-header"
+                                        ? "border-indigo-500 ring-2 ring-indigo-500/20"
+                                        : "border-slate-200 dark:border-slate-700 hover:border-indigo-400"
+                                )}
+                            >
+                                <div className="p-3 space-y-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400 uppercase tracking-wide">
+                                            Official Receipt
+                                        </span>
+                                        {previewType === "receipt-with-header" && (
+                                            <span className="text-[11px] font-bold text-indigo-600 flex items-center gap-1">
+                                                <Check className="w-3.5 h-3.5" /> Active Preview
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <div className="font-extrabold text-sm text-slate-900 dark:text-white">
+                                            Receipt (With Header)
+                                        </div>
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                            Patient payment receipt with Medoraa Labs header banner, footer, and watermark.
+                                        </p>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDownload("receipt", true)}
+                                            className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                                            title="Download receipt PDF with header and footer"
+                                        >
+                                            <Download className="w-3.5 h-3.5" />
+                                            <span>Download PDF</span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setPreviewType("receipt-with-header");
+                                                handlePrint("receipt", true);
+                                            }}
+                                            className="py-1.5 px-3 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 active:scale-98 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
+                                            title="Print receipt with header"
+                                        >
+                                            <Printer className="w-3.5 h-3.5" />
+                                            <span>Print</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Option 4: Receipt (No Header) */}
+                            <div
+                                onClick={() => setPreviewType("receipt-no-header")}
+                                className={cn(
+                                    "bg-white dark:bg-slate-800 border-2 rounded-xl transition-all shadow-xs overflow-hidden cursor-pointer",
+                                    previewType === "receipt-no-header"
+                                        ? "border-slate-700 dark:border-slate-400 ring-2 ring-slate-500/20"
+                                        : "border-slate-200 dark:border-slate-700 hover:border-slate-400"
+                                )}
+                            >
+                                <div className="p-3 space-y-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 uppercase tracking-wide">
+                                            Letterhead Receipt
+                                        </span>
+                                        {previewType === "receipt-no-header" && (
+                                            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                                                <Check className="w-3.5 h-3.5" /> Active Preview
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <div className="font-extrabold text-sm text-slate-900 dark:text-white">
+                                            Receipt (No Header)
+                                        </div>
+                                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                            Leaves exact header &amp; footer clearance for pre-printed letterhead paper.
+                                        </p>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDownload("receipt", false)}
+                                            className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-slate-700 hover:bg-slate-800 active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                                            title="Download receipt PDF without header (letterhead)"
+                                        >
+                                            <Download className="w-3.5 h-3.5" />
+                                            <span>Download PDF</span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setPreviewType("receipt-no-header");
+                                                handlePrint("receipt", false);
+                                            }}
+                                            className="py-1.5 px-3 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 active:scale-98 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer"
+                                            title="Print receipt without header (letterhead)"
+                                        >
+                                            <Printer className="w-3.5 h-3.5" />
+                                            <span>Print</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
 
                         {/* Patient & Report Details Footer Box */}
@@ -321,42 +476,72 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                     <div className="flex-1 flex flex-col bg-slate-900 overflow-hidden">
                         
                         {/* Preview Toolbar */}
-                        <div className="flex items-center justify-between px-4 py-2.5 bg-slate-800 border-b border-slate-700 text-xs">
-                            <div className="flex items-center gap-1.5">
-                                <span className="text-slate-400 font-semibold mr-2">Preview Mode:</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-800 border-b border-slate-700 text-xs">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-slate-400 font-semibold mr-1">Preview:</span>
                                 <button
                                     type="button"
-                                    onClick={() => setPreviewType("with-header")}
+                                    disabled={!isReportAuthorized}
+                                    onClick={() => setPreviewType("report-with-header")}
                                     className={cn(
-                                        "px-3 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5",
-                                        previewType === "with-header"
+                                        "px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed",
+                                        previewType === "report-with-header"
                                             ? "bg-emerald-600 text-white shadow-xs"
                                             : "text-slate-300 hover:text-white hover:bg-slate-700"
                                     )}
                                 >
-                                    {previewType === "with-header" && <Check className="w-3.5 h-3.5" />}
-                                    <span>With Header &amp; Footer</span>
+                                    {previewType === "report-with-header" && <Check className="w-3 h-3" />}
+                                    <span>Report (Header)</span>
                                 </button>
 
                                 <button
                                     type="button"
-                                    onClick={() => setPreviewType("no-header")}
+                                    disabled={!isReportAuthorized}
+                                    onClick={() => setPreviewType("report-no-header")}
                                     className={cn(
-                                        "px-3 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5",
-                                        previewType === "no-header"
+                                        "px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed",
+                                        previewType === "report-no-header"
                                             ? "bg-blue-600 text-white shadow-xs"
                                             : "text-slate-300 hover:text-white hover:bg-slate-700"
                                     )}
                                 >
-                                    {previewType === "no-header" && <Check className="w-3.5 h-3.5" />}
-                                    <span>No Header (Letterhead)</span>
+                                    {previewType === "report-no-header" && <Check className="w-3 h-3" />}
+                                    <span>Report (No Header)</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setPreviewType("receipt-with-header")}
+                                    className={cn(
+                                        "px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1",
+                                        previewType === "receipt-with-header"
+                                            ? "bg-indigo-600 text-white shadow-xs"
+                                            : "text-slate-300 hover:text-white hover:bg-slate-700"
+                                    )}
+                                >
+                                    {previewType === "receipt-with-header" && <Check className="w-3 h-3" />}
+                                    <span>Receipt (Header)</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setPreviewType("receipt-no-header")}
+                                    className={cn(
+                                        "px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1",
+                                        previewType === "receipt-no-header"
+                                            ? "bg-slate-600 text-white shadow-xs"
+                                            : "text-slate-300 hover:text-white hover:bg-slate-700"
+                                    )}
+                                >
+                                    {previewType === "receipt-no-header" && <Check className="w-3 h-3" />}
+                                    <span>Receipt (No Header)</span>
                                 </button>
                             </div>
 
                             <div className="flex items-center gap-2">
                                 <button
                                     type="button"
-                                    onClick={() => handleDownload(currentWithHeader)}
+                                    onClick={() => handleDownload(activeDocKind, currentWithHeader)}
                                     className="px-3 py-1 text-xs font-bold text-white bg-slate-700 hover:bg-slate-600 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer"
                                     title="Download currently previewed PDF"
                                 >
@@ -365,7 +550,7 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => handlePrint(currentWithHeader)}
+                                    onClick={() => handlePrint(activeDocKind, currentWithHeader)}
                                     className="px-3 py-1 text-xs font-bold text-white bg-slate-700 hover:bg-slate-600 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer"
                                     title="Print currently previewed PDF"
                                 >
@@ -379,9 +564,9 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                         <div className="flex-1 p-2 sm:p-3 bg-slate-900/95 flex flex-col min-h-0">
                             <iframe
                                 key={`report-pdf-viewer-${previewType}-${record._id}`}
-                                src={getApiUrl(`/api/admin/registrations/${record._id}/pdf?header=${currentWithHeader}#toolbar=0&navpanes=0&scrollbar=1&view=FitH`)}
+                                src={getApiUrl(`/api/admin/registrations/${record._id}/${activePdfEndpoint}?header=${currentWithHeader}#toolbar=0&navpanes=0&scrollbar=1&view=FitH`)}
                                 className="w-full flex-1 rounded-lg border border-slate-700 shadow-md bg-white"
-                                title={`Official Pathology Report ${record.registrationNumber}`}
+                                title={`Official ${activeDocKind === "receipt" ? "Receipt" : "Pathology Report"} ${record.registrationNumber}`}
                             />
                         </div>
                     </div>

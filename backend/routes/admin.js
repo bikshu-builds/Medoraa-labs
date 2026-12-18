@@ -3,7 +3,7 @@ const router = express.Router();
 const {
     login,
     getDashboardData,
-    getDoctors, addDoctor, updateDoctor, deleteDoctor,
+    getDoctors, getNextDoctorCode, addDoctor, updateDoctor, deleteDoctor,
     getHospitals, addHospital, updateHospital, deleteHospital,
     addAdmin,
     getAdmins,
@@ -83,6 +83,7 @@ router.use(authMiddleware);
 
 router.get("/dashboard", getDashboardData);
 router.get("/doctors", getDoctors);
+router.get("/doctors/next-code", getNextDoctorCode);
 router.get("/hospitals", getHospitals);
 router.get("/admins", getAdmins);
 

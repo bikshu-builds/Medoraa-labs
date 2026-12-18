@@ -4,7 +4,7 @@ import Table from "../components/Table";
 import DoctorModal from "../components/DoctorModal";
 import LabPartnerModal from "../components/LabPartnerModal";
 import HospitalModal from "../components/HospitalModal";
-import { UserPlus, Search, Edit2, Trash2, Phone, Mail, Building2, UserCircle2, Activity, X } from "lucide-react";
+import { UserPlus, Search, Edit2, Trash2, Phone, Mail, Building2, UserCircle2, Activity, X, Users } from "lucide-react";
 import { Doctor } from "../types";
 import { getApiUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -23,6 +23,8 @@ const DoctorManagement: React.FC = () => {
     const [hospitals, setHospitals] = useState<any[]>([]);
     const [isHospitalModalOpen, setIsHospitalModalOpen] = useState(false);
     const [selectedHospital, setSelectedHospital] = useState<any | null>(null);
+    const [viewingDoctorsHospital, setViewingDoctorsHospital] = useState<any | null>(null);
+    const [hospitalDoctorSearch, setHospitalDoctorSearch] = useState("");
 
     const fetchDoctors = async () => {
         try {
@@ -62,12 +64,35 @@ const DoctorManagement: React.FC = () => {
         fetchHospitals();
     }, []);
 
+    const getDoctorsForHospital = (hospital: any) => {
+        if (!hospital?._id) return [];
+        const targetId = String(hospital._id);
+        return doctors.filter((doc) => {
+            const hospRef =
+                typeof doc.hospitalId === "object" && doc.hospitalId !== null
+                    ? doc.hospitalId._id
+                    : doc.hospitalId;
+            const labHospRef =
+                typeof doc.labId === "object" && doc.labId !== null && doc.labId.hospital
+                    ? (typeof doc.labId.hospital === "object" ? doc.labId.hospital._id : doc.labId.hospital)
+                    : "";
+            return (hospRef && String(hospRef) === targetId) || (labHospRef && String(labHospRef) === targetId);
+        });
+    };
+
     const handleEditHospital = (hospital: any) => {
         setSelectedHospital(hospital);
         setIsHospitalModalOpen(true);
     };
 
-    const handleDeleteHospital = async (id: string) => {
+    const handleDeleteHospital = async (hospital: any) => {
+        const id = typeof hospital === "string" ? hospital : hospital?._id;
+        if (!id) return;
+        const linkedDoctors = typeof hospital === "object" ? getDoctorsForHospital(hospital) : [];
+        if (linkedDoctors.length > 0) {
+            alert(`Cannot delete "${hospital.hospitalName}" because ${linkedDoctors.length} doctor(s) are currently associated with this hospital. Please remove or reassign those doctors first.`);
+            return;
+        }
         if (!confirm("Are you sure you want to remove this hospital branch? This action cannot be undone.")) return;
         try {
             const token = localStorage.getItem("adminToken");
@@ -78,9 +103,12 @@ const DoctorManagement: React.FC = () => {
             const data = await res.json();
             if (data.success) {
                 setHospitals(hospitals.filter(h => h._id !== id));
+            } else {
+                alert(data.message || "Failed to delete hospital");
             }
         } catch (err) {
             console.error("Delete hospital failed", err);
+            alert("Failed to delete hospital");
         }
     };
 
@@ -103,7 +131,7 @@ const DoctorManagement: React.FC = () => {
 
         const data = await res.json();
         if (data.success) {
-            fetchHospitals(); // Refresh list
+            await fetchHospitals(); // Refresh list immediately
         } else {
             throw new Error(data.message || "Operation failed");
         }
@@ -173,10 +201,11 @@ const DoctorManagement: React.FC = () => {
 
     const filteredHospitals = hospitals.filter(hospital => {
         const nameMatch = hospital.hospitalName.toLowerCase().includes(searchTerm.toLowerCase());
+        const codeMatch = (hospital.code || "").toLowerCase().includes(searchTerm.toLowerCase());
         const branchMatch = (hospital.branch || "").toLowerCase().includes(searchTerm.toLowerCase());
         const cityMatch = (hospital.address?.city || "").toLowerCase().includes(searchTerm.toLowerCase());
         const pocMatch = (hospital.pocName || "").toLowerCase().includes(searchTerm.toLowerCase());
-        return nameMatch || branchMatch || cityMatch || pocMatch;
+        return nameMatch || codeMatch || branchMatch || cityMatch || pocMatch;
     });
 
     const columns = [
@@ -234,11 +263,11 @@ const DoctorManagement: React.FC = () => {
                 <div className="flex flex-col gap-1">
                     <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
                         <Phone className="w-3.5 h-3.5 text-slate-400" />
-                        {row.mobileNumber}
+                        {row.mobileNumber || "—"}
                     </div>
                     <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500">
                         <Mail className="w-3.5 h-3.5 text-slate-400" />
-                        {row.email}
+                        {row.email || "—"}
                     </div>
                 </div>
             )
@@ -314,11 +343,11 @@ const DoctorManagement: React.FC = () => {
                 <div className="flex flex-col gap-1">
                     <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
                         <Phone className="w-3.5 h-3.5 text-slate-400" />
-                        {row.mobileNumber}
+                        {row.mobileNumber || "—"}
                     </div>
                     <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500">
                         <Mail className="w-3.5 h-3.5 text-slate-400" />
-                        {row.email}
+                        {row.email || "—"}
                     </div>
                 </div>
             )
@@ -356,7 +385,14 @@ const DoctorManagement: React.FC = () => {
                         <Building2 className="w-5 h-5 text-slate-400" />
                     </div>
                     <div className="flex flex-col min-w-0">
-                        <span className="font-bold text-slate-900 truncate">{row.hospitalName}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-bold text-slate-900 truncate">{row.hospitalName}</span>
+                            {row.code && (
+                                <span className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded uppercase shrink-0">
+                                    {row.code}
+                                </span>
+                            )}
+                        </div>
                         {row.branch && (
                             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest truncate">Branch: {row.branch}</span>
                         )}
@@ -462,22 +498,43 @@ const DoctorManagement: React.FC = () => {
                 return {
                     columns: hospitalColumns,
                     data: filteredHospitals,
-                    actions: (row: any) => (
-                        <div className="flex items-center gap-2 justify-end">
-                            <button 
-                                onClick={() => handleEditHospital(row)}
-                                className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-white border border-transparent hover:border-slate-200 rounded transition-all"
-                            >
-                                <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button 
-                                onClick={() => handleDeleteHospital(row._id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-white border border-transparent hover:border-slate-200 rounded transition-all"
-                            >
-                                <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                        </div>
-                    )
+                    actions: (row: any) => {
+                        const hospDoctorsCount = getDoctorsForHospital(row).length;
+                        return (
+                            <div className="flex items-center gap-2 justify-end">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setHospitalDoctorSearch("");
+                                        setViewingDoctorsHospital(row);
+                                    }}
+                                    className="px-2.5 py-1 text-[11px] font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                                    title="View all doctors under this hospital"
+                                >
+                                    <Users className="w-3.5 h-3.5" />
+                                    <span>Doctors ({hospDoctorsCount})</span>
+                                </button>
+                                <button 
+                                    onClick={() => handleEditHospital(row)}
+                                    className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-white border border-transparent hover:border-slate-200 rounded transition-all"
+                                >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button 
+                                    onClick={() => handleDeleteHospital(row)}
+                                    className={cn(
+                                        "p-1.5 border border-transparent rounded transition-all",
+                                        hospDoctorsCount > 0
+                                            ? "text-slate-300 hover:text-rose-500 hover:bg-rose-50 cursor-not-allowed"
+                                            : "text-slate-400 hover:text-rose-600 hover:bg-white hover:border-slate-200"
+                                    )}
+                                    title={hospDoctorsCount > 0 ? `Cannot delete: ${hospDoctorsCount} doctor(s) assigned` : "Delete hospital"}
+                                >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                        );
+                    }
                 };
         }
     };
@@ -604,6 +661,7 @@ const DoctorManagement: React.FC = () => {
                 onSave={handleSave} 
                 doctor={selectedDoctor} 
                 onHospitalAdded={fetchHospitals}
+                hospitals={hospitals}
             />
 
             <LabPartnerModal 
@@ -619,6 +677,177 @@ const DoctorManagement: React.FC = () => {
                 onSave={handleSaveHospital}
                 hospital={selectedHospital}
             />
+
+            {/* Hospital Doctors Modal */}
+            {viewingDoctorsHospital && (() => {
+                const hospitalDoctors = getDoctorsForHospital(viewingDoctorsHospital);
+                const q = hospitalDoctorSearch.trim().toLowerCase();
+                const visibleDoctors = q
+                    ? hospitalDoctors.filter((d) =>
+                        (d.doctorName || "").toLowerCase().includes(q) ||
+                        (d.doctorCode || "").toLowerCase().includes(q) ||
+                        (d.degree || "").toLowerCase().includes(q) ||
+                        (d.specialization || "").toLowerCase().includes(q) ||
+                        (d.mobileNumber || "").toLowerCase().includes(q)
+                    )
+                    : hospitalDoctors;
+
+                return (
+                    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200">
+                        <div
+                            className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity"
+                            onClick={() => setViewingDoctorsHospital(null)}
+                        />
+
+                        <div className="relative bg-white w-full max-w-3xl max-h-[85vh] flex flex-col rounded-xl shadow-2xl overflow-hidden font-sans border border-slate-200 animate-in fade-in zoom-in duration-200">
+                            {/* Header */}
+                            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
+                                        <Building2 className="w-5 h-5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <h2 className="text-base font-bold text-slate-900 tracking-tight truncate">
+                                            {viewingDoctorsHospital.hospitalName}
+                                            {viewingDoctorsHospital.branch ? ` (${viewingDoctorsHospital.branch})` : ""}
+                                        </h2>
+                                        <p className="text-[11px] font-bold text-slate-500 mt-0.5">
+                                            {hospitalDoctors.length} {hospitalDoctors.length === 1 ? "Doctor" : "Doctors"} Registered Under This Hospital
+                                        </p>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setViewingDoctorsHospital(null)}
+                                    className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-all cursor-pointer"
+                                >
+                                    <X className="w-5 h-5" />
+                                </button>
+                            </div>
+
+                            {/* Search Bar */}
+                            {hospitalDoctors.length > 0 && (
+                                <div className="px-6 py-3 border-b border-slate-100 bg-white shrink-0">
+                                    <div className="relative">
+                                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                                        <input
+                                            type="text"
+                                            value={hospitalDoctorSearch}
+                                            onChange={(e) => setHospitalDoctorSearch(e.target.value)}
+                                            placeholder="Search doctor name, code, degree, specialization, or phone..."
+                                            className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-900 outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Doctor List */}
+                            <div className="p-6 overflow-y-auto flex-1">
+                                {visibleDoctors.length === 0 ? (
+                                    <div className="flex flex-col items-center justify-center py-12 text-center">
+                                        <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 mb-3">
+                                            <Users className="w-6 h-6" />
+                                        </div>
+                                        <p className="text-sm font-bold text-slate-700">
+                                            {hospitalDoctors.length === 0
+                                                ? "No doctors associated with this hospital yet"
+                                                : "No doctors match your search"}
+                                        </p>
+                                        <p className="text-xs text-slate-400 mt-1">
+                                            {hospitalDoctors.length === 0
+                                                ? "Doctors added under this hospital will appear here."
+                                                : "Try clearing or changing your search keyword."}
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-3">
+                                        {visibleDoctors.map((doc) => (
+                                            <div
+                                                key={doc._id}
+                                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-lg border border-slate-200 bg-slate-50/50 hover:bg-white hover:border-blue-200 transition-all"
+                                            >
+                                                <div className="flex items-start gap-3 min-w-0">
+                                                    <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-slate-500 shrink-0 mt-0.5">
+                                                        <UserCircle2 className="w-5 h-5" />
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="font-bold text-sm text-slate-900">
+                                                                {doc.doctorName}
+                                                            </span>
+                                                            <span className="text-[10px] font-bold text-slate-500 bg-slate-200/70 px-1.5 py-0.5 rounded uppercase tracking-wider">
+                                                                {doc.doctorCode || doc._id.slice(-6).toUpperCase()}
+                                                            </span>
+                                                            {doc.affiliationType === "LAB" && (
+                                                                <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded uppercase">
+                                                                    Lab Partner
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-xs font-medium text-slate-600 mt-0.5">
+                                                            {[doc.degree, doc.specialization].filter(Boolean).join(" • ") || "General"}
+                                                        </div>
+                                                        <div className="flex flex-wrap items-center gap-3 mt-1.5 text-[11px] font-semibold text-slate-500">
+                                                            {doc.mobileNumber && (
+                                                                <span className="flex items-center gap-1">
+                                                                    <Phone className="w-3 h-3 text-slate-400" />
+                                                                    {doc.mobileNumber}
+                                                                </span>
+                                                            )}
+                                                            {doc.email && (
+                                                                <span className="flex items-center gap-1">
+                                                                    <Mail className="w-3 h-3 text-slate-400" />
+                                                                    {doc.email}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex items-center gap-2 sm:flex-col sm:items-end shrink-0">
+                                                    <div className="text-[11px] font-black text-blue-600 bg-blue-50 px-2 py-0.5 rounded uppercase tracking-tight">
+                                                        {doc.referralPercentage}% Share
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        <span className={cn(
+                                                            "text-[10px] font-bold uppercase tracking-wider",
+                                                            doc.status === "ACTIVE" ? "text-emerald-700" : "text-slate-400"
+                                                        )}>
+                                                            {doc.status}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setViewingDoctorsHospital(null);
+                                                                handleEdit(doc);
+                                                            }}
+                                                            className="p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-all cursor-pointer"
+                                                            title="Edit doctor"
+                                                        >
+                                                            <Edit2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Footer */}
+                            <div className="px-6 py-3 border-t border-slate-100 bg-slate-50/70 flex justify-end shrink-0">
+                                <button
+                                    type="button"
+                                    onClick={() => setViewingDoctorsHospital(null)}
+                                    className="px-4 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded text-xs transition-all cursor-pointer"
+                                >
+                                    Close
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
 
             {/* Partner Selection Popup */}
             {isSelectionModalOpen && (

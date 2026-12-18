@@ -13,6 +13,7 @@ interface HospitalModalProps {
 const HospitalModal: React.FC<HospitalModalProps> = ({ isOpen, onClose, onSave, hospital }) => {
     const [formData, setFormData] = useState({
         hospitalName: "",
+        code: "",
         branch: "",
         pocName: "",
         telephoneNumber: "",
@@ -32,6 +33,7 @@ const HospitalModal: React.FC<HospitalModalProps> = ({ isOpen, onClose, onSave, 
         if (hospital) {
             setFormData({
                 hospitalName: hospital.hospitalName || "",
+                code: hospital.code || "",
                 branch: hospital.branch || "",
                 pocName: hospital.pocName || "",
                 telephoneNumber: hospital.telephoneNumber || "",
@@ -49,6 +51,7 @@ const HospitalModal: React.FC<HospitalModalProps> = ({ isOpen, onClose, onSave, 
         } else {
             setFormData({
                 hospitalName: "",
+                code: "",
                 branch: "",
                 pocName: "",
                 telephoneNumber: "",
@@ -72,11 +75,15 @@ const HospitalModal: React.FC<HospitalModalProps> = ({ isOpen, onClose, onSave, 
         setIsSubmitting(true);
         setError("");
         try {
+            if (!formData.code.trim()) {
+                throw new Error("Hospital Code is required and must be unique");
+            }
             if (formData.telephoneNumber && formData.telephoneNumber.replace(/\D/g, "").length !== 10) {
                 throw new Error("Telephone number must be exactly 10 digits");
             }
             const payload = {
                 hospitalName: formData.hospitalName,
+                code: formData.code.trim().toUpperCase(),
                 branch: formData.branch,
                 pocName: formData.pocName,
                 telephoneNumber: formData.telephoneNumber,
@@ -146,6 +153,21 @@ const HospitalModal: React.FC<HospitalModalProps> = ({ isOpen, onClose, onSave, 
                                         className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm font-medium focus:ring-1 focus:ring-blue-500 outline-none transition-all text-slate-800"
                                     />
                                 </div>
+                            </div>
+
+                            <div className="space-y-2">
+                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Unique Hospital Code (*)</label>
+                                <div className="relative">
+                                    <input
+                                        type="text"
+                                        required
+                                        placeholder="e.g. NA (Unique Code)"
+                                        value={formData.code}
+                                        onChange={(e) => setFormData(prev => ({ ...prev, code: e.target.value.replace(/\s+/g, "") }))}
+                                        className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded text-sm font-mono font-bold focus:ring-1 focus:ring-blue-500 outline-none transition-all text-slate-800"
+                                    />
+                                </div>
+                                <p className="text-[10px] text-slate-400 font-medium">Used as prefix in doctor registration numbers (e.g., NA-yymmdd-01).</p>
                             </div>
 
                             <div className="space-y-2">

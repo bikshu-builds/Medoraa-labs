@@ -1269,60 +1269,11 @@ export default function ExaminerDashboard() {
 
                 {/* Main Parameter Entry Table & Financial Due Sync */}
                 <div className="bg-white border border-slate-200 p-6 shadow-sm space-y-4 w-full min-w-0">
-                    {/* Financial & Due Balance Summary Bar */}
+                    {/* Total Tests Summary Bar */}
                     <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-4">
-                        <div className="flex flex-wrap items-center gap-4 sm:gap-6">
-                            <div>
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Tests</span>
-                                <span className="text-sm font-black text-slate-800">{editableResults.length} Tests</span>
-                            </div>
-                            <div className="border-l border-slate-200 pl-4 sm:pl-6">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Subtotal</span>
-                                <span className="text-sm font-black text-slate-800">₹{billingSubtotal.toFixed(2)}</span>
-                            </div>
-                            {billingDiscount > 0 && (
-                                <div className="border-l border-slate-200 pl-4 sm:pl-6">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Discount</span>
-                                    <span className="text-sm font-black text-emerald-600">
-                                        -{billingDiscountType === "percentage" ? `${billingDiscount}%` : `₹${billingDiscount.toFixed(2)}`}
-                                    </span>
-                                </div>
-                            )}
-                            <div className="border-l border-slate-200 pl-4 sm:pl-6">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Net Payable</span>
-                                <span className="text-sm font-black text-indigo-700">₹{billingTotalAmount.toFixed(2)}</span>
-                            </div>
-                            <div className="border-l border-slate-200 pl-4 sm:pl-6">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Amount Paid</span>
-                                <span className="text-sm font-black text-slate-800">₹{billingPaidAmount.toFixed(2)}</span>
-                            </div>
-                        </div>
-
-                        <div className="flex items-center gap-3">
-                            <div className="text-right">
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Balance Due</span>
-                                <span className={cn(
-                                    "text-base font-black font-mono px-2 py-0.5 rounded",
-                                    currentDue > 0 ? "bg-rose-50 text-rose-700 border border-rose-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                )}>
-                                    ₹{currentDue.toFixed(2)}
-                                </span>
-                            </div>
-                            <div className="pl-1">
-                                {billingPaymentStatus === "PAID" ? (
-                                    <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                        PAID (Settled)
-                                    </span>
-                                ) : billingPaymentStatus === "PARTIAL" ? (
-                                    <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
-                                        PARTIAL DUE
-                                    </span>
-                                ) : (
-                                    <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-200">
-                                        UNPAID DUE
-                                    </span>
-                                )}
-                            </div>
+                        <div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Total Tests</span>
+                            <span className="text-sm font-black text-slate-800">{editableResults.length} Tests</span>
                         </div>
                     </div>
 
@@ -1701,7 +1652,7 @@ export default function ExaminerDashboard() {
                             <FlaskConical className="w-6 h-6" />
                         </div>
                         <div>
-                            <h1 className="text-2xl font-black text-slate-900 tracking-tight">Pathology Examination Desk</h1>
+                            <h1 className="text-2xl font-black text-slate-900 tracking-tight">Examination Desk</h1>
                             <p className="text-slate-500 text-xs font-semibold mt-0.5">Select a patient sample to enter test observation values & metrics</p>
                         </div>
                     </div>

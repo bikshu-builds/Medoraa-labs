@@ -197,6 +197,92 @@ exports.getDashboardData = async (req, res) => {
 
 const Counter = require("../models/Counter");
 
+const DOCTOR_COUNTER_ID = "doctorCode";
+
+const escapeRegex = (str) => String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Format yymmdd in IST (Asia/Kolkata), matching patient registration date format
+const getIstShortDateCode = (date = new Date()) => {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        year: "2-digit",
+        month: "2-digit",
+        day: "2-digit",
+    }).formatToParts(date);
+    const map = {};
+    for (const part of parts) {
+        if (part.type !== "literal") map[part.type] = part.value;
+    }
+    return `${map.year}${map.month}${map.day}`;
+};
+
+const getNextDoctorSeq = async () => {
+    const existing = await Counter.findById(DOCTOR_COUNTER_ID);
+    if (existing) {
+        return existing.seq + 1;
+    }
+    const currentTotal = await Doctor.countDocuments();
+    return currentTotal + 1;
+};
+
+const allocateDoctorSeq = async () => {
+    const existing = await Counter.findById(DOCTOR_COUNTER_ID);
+    if (!existing) {
+        const currentTotal = await Doctor.countDocuments();
+        try {
+            await Counter.create({ _id: DOCTOR_COUNTER_ID, seq: currentTotal });
+        } catch (err) {
+            // Ignore race if initialized concurrently
+        }
+    }
+    const counter = await Counter.findByIdAndUpdate(
+        { _id: DOCTOR_COUNTER_ID },
+        { $inc: { seq: 1 } },
+        { returnDocument: "after", upsert: true }
+    );
+    return counter.seq;
+};
+
+const buildFormattedDoctorCode = async (hospitalId, affiliationType = "HOSPITAL", seq = 1) => {
+    let prefix = "";
+    if (hospitalId) {
+        const hosp = await Hospital.findById(hospitalId).select("code").lean();
+        if (hosp && hosp.code) {
+            prefix = String(hosp.code).trim().toUpperCase();
+        }
+    }
+    if (!prefix) {
+        prefix = affiliationType === "LAB" ? "LAB" : "DOC";
+    }
+    const shortDate = getIstShortDateCode();
+    const paddedCount = String(seq).padStart(2, "0");
+    return `${prefix}-${shortDate}-${paddedCount}`;
+};
+
+// @desc    Preview next Doctor Registration Code
+// @route   GET /api/admin/doctors/next-code
+exports.getNextDoctorCode = async (req, res) => {
+    try {
+        const { hospitalId, labId, affiliationType } = req.query || {};
+        let resolvedHospitalId = hospitalId || "";
+        if ((affiliationType === "LAB" || !resolvedHospitalId) && labId) {
+            const Lab = require("../models/Lab");
+            const labObj = await Lab.findById(labId).select("hospital").lean();
+            if (labObj && labObj.hospital) {
+                resolvedHospitalId = String(labObj.hospital);
+            }
+        }
+        const nextSeq = await getNextDoctorSeq();
+        const nextDoctorCode = await buildFormattedDoctorCode(resolvedHospitalId, affiliationType || "HOSPITAL", nextSeq);
+        res.status(200).json({
+            success: true,
+            data: { nextDoctorCode, nextSeq }
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
 // @desc    Doctor Management
 exports.getDoctors = async (req, res) => {
     try {
@@ -233,14 +319,6 @@ exports.addDoctor = async (req, res) => {
             status
         } = req.body;
 
-        const counter = await Counter.findByIdAndUpdate(
-            { _id: 'doctorCode' },
-            { $inc: { seq: 1 } },
-            { returnDocument: 'after', upsert: true }
-        );
-
-        const newDoctorCode = `DOC${String(counter.seq).padStart(6, '0')}`;
-
         // Resolve hospitalId for lab affiliation
         let resolvedHospitalId = hospitalId;
         if (affiliationType === "LAB" && labId) {
@@ -250,6 +328,9 @@ exports.addDoctor = async (req, res) => {
                 resolvedHospitalId = labObj.hospital;
             }
         }
+
+        const seq = await allocateDoctorSeq();
+        const newDoctorCode = await buildFormattedDoctorCode(resolvedHospitalId, affiliationType || "HOSPITAL", seq);
 
         const doctor = await Doctor.create({
             doctorCode: newDoctorCode,
@@ -268,9 +349,9 @@ exports.addDoctor = async (req, res) => {
             periodEndDate: periodEndDate || undefined,
             dateOfBirth: dateOfBirth || undefined,
             gender,
-            mobileNumber,
-            email,
-            reportDeliveryMethod,
+            mobileNumber: mobileNumber ? String(mobileNumber).trim() : "",
+            email: email ? String(email).trim() : "",
+            reportDeliveryMethod: reportDeliveryMethod || "MAIL",
             status,
             createdBy: req.user.id
         });
@@ -336,9 +417,9 @@ exports.updateDoctor = async (req, res) => {
                 periodEndDate: periodEndDate || undefined,
                 dateOfBirth: dateOfBirth || undefined,
                 gender,
-                mobileNumber,
-                email,
-                reportDeliveryMethod,
+                mobileNumber: mobileNumber !== undefined ? String(mobileNumber).trim() : "",
+                email: email !== undefined ? String(email).trim() : "",
+                reportDeliveryMethod: reportDeliveryMethod || "MAIL",
                 status,
                 updatedBy: req.user.id
             },
@@ -378,8 +459,26 @@ exports.getHospitals = async (req, res) => {
 
 exports.addHospital = async (req, res) => {
     try {
-        const { labs, ...hospitalData } = req.body;
-        const payload = { ...hospitalData, createdBy: req.user.id };
+        const { labs, code, ...hospitalData } = req.body;
+        const normalizedCode = code !== undefined && code !== null ? String(code).trim().toUpperCase() : "";
+        if (!normalizedCode) {
+            return res.status(400).json({
+                success: false,
+                message: "Hospital code is required and must be unique."
+            });
+        }
+
+        const duplicateHospital = await Hospital.findOne({
+            code: new RegExp(`^${escapeRegex(normalizedCode)}$`, "i")
+        }).lean();
+        if (duplicateHospital) {
+            return res.status(400).json({
+                success: false,
+                message: `Hospital code "${normalizedCode}" is already in use. Every hospital must have a unique code.`
+            });
+        }
+
+        const payload = { ...hospitalData, code: normalizedCode, createdBy: req.user.id };
         const hospital = await Hospital.create(payload);
 
         if (labs && Array.isArray(labs) && labs.length > 0) {
@@ -391,14 +490,46 @@ exports.addHospital = async (req, res) => {
 
         res.status(201).json({ success: true, data: hospital });
     } catch (err) {
+        if (err && err.code === 11000) {
+            return res.status(400).json({
+                success: false,
+                message: "Hospital code must be unique."
+            });
+        }
         res.status(500).json({ success: false, message: err.message });
     }
 };
 
 exports.updateHospital = async (req, res) => {
     try {
-        const { labs, ...hospitalData } = req.body;
-        const hospital = await Hospital.findByIdAndUpdate(req.params.id, hospitalData, { returnDocument: 'after' });
+        const { labs, code, ...hospitalData } = req.body;
+        const updatePayload = { ...hospitalData };
+
+        if (code !== undefined) {
+            const normalizedCode = code !== null ? String(code).trim().toUpperCase() : "";
+            if (!normalizedCode) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Hospital code cannot be empty and must be unique."
+                });
+            }
+            const duplicateHospital = await Hospital.findOne({
+                _id: { $ne: req.params.id },
+                code: new RegExp(`^${escapeRegex(normalizedCode)}$`, "i")
+            }).lean();
+            if (duplicateHospital) {
+                return res.status(400).json({
+                    success: false,
+                    message: `Hospital code "${normalizedCode}" is already in use. Every hospital must have a unique code.`
+                });
+            }
+            updatePayload.code = normalizedCode;
+        }
+
+        const hospital = await Hospital.findByIdAndUpdate(req.params.id, updatePayload, { returnDocument: 'after' });
+        if (!hospital) {
+            return res.status(404).json({ success: false, message: "Hospital not found" });
+        }
 
         if (labs && Array.isArray(labs)) {
             await Lab.deleteMany({ hospital: hospital._id });
@@ -410,12 +541,36 @@ exports.updateHospital = async (req, res) => {
 
         res.status(200).json({ success: true, data: hospital });
     } catch (err) {
+        if (err && err.code === 11000) {
+            return res.status(400).json({
+                success: false,
+                message: "Hospital code must be unique."
+            });
+        }
         res.status(500).json({ success: false, message: err.message });
     }
 };
 
 exports.deleteHospital = async (req, res) => {
     try {
+        const labsForHospital = await Lab.find({ hospital: req.params.id }).select("_id").lean();
+        const labIds = labsForHospital.map(l => l._id);
+
+        const doctorFilter = {
+            isActive: { $ne: false },
+            $or: [
+                { hospitalId: req.params.id },
+                ...(labIds.length > 0 ? [{ labId: { $in: labIds } }] : [])
+            ]
+        };
+        const linkedDoctorCount = await Doctor.countDocuments(doctorFilter);
+        if (linkedDoctorCount > 0) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot delete hospital: ${linkedDoctorCount} doctor(s) are currently associated with this hospital. Please remove or reassign them first.`
+            });
+        }
+
         await Hospital.findByIdAndDelete(req.params.id);
         await Lab.deleteMany({ hospital: req.params.id });
         res.status(200).json({ success: true, message: "Hospital deleted successfully" });
