@@ -1,5 +1,20 @@
 const express = require("express");
 const router = express.Router();
+const multer = require("multer");
+const pdfUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+        if (
+            file.mimetype === "application/pdf" ||
+            String(file.originalname || "").toLowerCase().endsWith(".pdf")
+        ) {
+            cb(null, true);
+        } else {
+            cb(new Error("Only PDF files are allowed"));
+        }
+    },
+});
 const {
     login,
     getDashboardData,
@@ -19,6 +34,8 @@ const {
     updateRegistrationAuthorization,
     updateRegistrationDemographics,
     transferRegistrationSample,
+    transferSingleTest,
+    downloadTransferredTestPdf,
     calculateTestFormulas,
     getRegistrationTestsConfig,
     downloadReportPDF,
@@ -100,6 +117,8 @@ router.put("/registrations/:id/demographics", updateRegistrationDemographics);
 router.post("/registrations/:id/tests/:testId/calculate", calculateTestFormulas);
 router.get("/registrations/:id/tests-config", getRegistrationTestsConfig);
 router.put("/registrations/:id/transfer-sample", transferRegistrationSample);
+router.put("/registrations/:id/transfer-test", pdfUpload.single("pdf"), transferSingleTest);
+router.get("/registrations/:id/transfer-pdf", downloadTransferredTestPdf);
 
 // Samples Directory Routes
 router.get("/samples", getSamples);

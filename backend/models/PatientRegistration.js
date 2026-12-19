@@ -236,6 +236,17 @@ const patientRegistrationSchema = new mongoose.Schema(
           type: mongoose.Schema.Types.Mixed,
           default: null,
         },
+        transfer: {
+          isTransferred: { type: Boolean, default: false },
+          labName: { type: String, trim: true, default: "" },
+          labBranch: { type: String, trim: true, default: "" },
+          amount: { type: Number, default: 0 },
+          pdfUrl: { type: String, trim: true, default: "" },
+          pdfPublicId: { type: String, trim: true, default: "" },
+          pdfFileName: { type: String, trim: true, default: "" },
+          transferredAt: { type: Date },
+          transferredBy: { type: String, trim: true, default: "" },
+        },
       },
     ],
     authorizationStatus: {

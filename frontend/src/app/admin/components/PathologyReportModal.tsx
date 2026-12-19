@@ -1,9 +1,9 @@
 "use client";
 import React, { useState, useEffect } from "react";
-import { Download, X, FileText, Check, Printer, ShieldCheck, Receipt } from "lucide-react";
+import { Download, X, FileText, Check, Printer, ShieldCheck, Receipt, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getApiUrl } from "@/lib/api";
-import { printPdfDirect } from "@/lib/pdfPrinter";
+import { printHtmlDirect } from "@/lib/pdfPrinter";
 
 interface TestResultEntry {
     testId?: any;
@@ -52,6 +52,8 @@ type ModalPreviewMode =
 
 export default function PathologyReportModal({ record, isOpen, onClose }: PathologyReportModalProps) {
     const [previewType, setPreviewType] = useState<ModalPreviewMode>("report-with-header");
+    const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+    const [printingKey, setPrintingKey] = useState<string | null>(null);
 
     // Filter tests that have entered results
     const allResults = (record?.testResults && record.testResults.length > 0)
@@ -78,16 +80,19 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
     useEffect(() => {
         if (isOpen && record) {
             setPreviewType(isReportAuthorized ? "report-with-header" : "receipt-with-header");
+            setDownloadingKey(null);
+            setPrintingKey(null);
         }
     }, [isOpen, record?._id, isReportAuthorized]);
 
     if (!isOpen || !record) return null;
 
-    // Direct download helper for both reports and receipts
-    const handleDownload = (docKind: "report" | "receipt", withHeader: boolean) => {
+    // Download PDF (uses backend Puppeteer + letterhead + back.pdf merge when applicable)
+    const handleDownload = async (docKind: "report" | "receipt", withHeader: boolean) => {
         if (!record?._id) return;
         if (docKind === "report" && !isReportAuthorized) return;
 
+        const key = `${docKind}-${withHeader ? "header" : "no-header"}`;
         const safeName =
             String(record.patientName || "patient")
                 .trim()
@@ -104,22 +109,49 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
 
         const endpoint = docKind === "receipt" ? "receipt-pdf" : "pdf";
         const pdfUrl = getApiUrl(`/api/admin/registrations/${record._id}/${endpoint}?header=${withHeader}&download=true`);
-        const link = document.createElement("a");
-        link.href = pdfUrl;
-        link.setAttribute("download", downloadName);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+
+        setDownloadingKey(key);
+        try {
+            const response = await fetch(pdfUrl);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const blob = await response.blob();
+            const blobUrl = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = blobUrl;
+            link.setAttribute("download", downloadName);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+        } catch {
+            // Fallback to direct link download if fetch blob fails
+            const link = document.createElement("a");
+            link.href = pdfUrl;
+            link.setAttribute("download", downloadName);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        } finally {
+            setDownloadingKey(null);
+        }
     };
 
-    // Direct print helper for both reports and receipts
+    // Instant HTML print (zero Puppeteer latency)
     const handlePrint = async (docKind: "report" | "receipt", withHeader: boolean) => {
         if (!record?._id) return;
         if (docKind === "report" && !isReportAuthorized) return;
 
-        const endpoint = docKind === "receipt" ? "receipt-pdf" : "pdf";
-        const pdfUrl = getApiUrl(`/api/admin/registrations/${record._id}/${endpoint}?header=${withHeader}&autoprint=true&t=${Date.now()}`);
-        await printPdfDirect(pdfUrl);
+        const key = `${docKind}-${withHeader ? "header" : "no-header"}`;
+        const endpoint = docKind === "receipt" ? "receipt-html" : "report-html";
+        const htmlUrl = getApiUrl(`/api/admin/registrations/${record._id}/${endpoint}?header=${withHeader}&t=${Date.now()}`);
+        setPrintingKey(key);
+        try {
+            await printHtmlDirect(htmlUrl);
+        } finally {
+            setPrintingKey(null);
+        }
     };
 
     let sampleTypeText = "Clot-Act, Blood / Urine";
@@ -133,7 +165,8 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
 
     const activeDocKind: "report" | "receipt" = previewType.startsWith("receipt") ? "receipt" : "report";
     const currentWithHeader = previewType.endsWith("with-header");
-    const activePdfEndpoint = activeDocKind === "receipt" ? "receipt-pdf" : "pdf";
+    const activeHtmlEndpoint = activeDocKind === "receipt" ? "receipt-html" : "report-html";
+    const activeKey = `${activeDocKind}-${currentWithHeader ? "header" : "no-header"}`;
 
     return (
         <div className="fixed inset-0 bg-slate-900/75 backdrop-blur-sm z-[120] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
@@ -236,18 +269,22 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                     <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
                                         <button
                                             type="button"
-                                            disabled={!isReportAuthorized}
+                                            disabled={!isReportAuthorized || downloadingKey === "report-header"}
                                             onClick={() => handleDownload("report", true)}
                                             className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                                             title={isReportAuthorized ? "Download official PDF report with header and footer" : "Report available after Pathologist Authorization"}
                                         >
-                                            <Download className="w-3.5 h-3.5" />
-                                            <span>Download PDF</span>
+                                            {downloadingKey === "report-header" ? (
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                <Download className="w-3.5 h-3.5" />
+                                            )}
+                                            <span>{downloadingKey === "report-header" ? "Preparing..." : "Download PDF"}</span>
                                         </button>
 
                                         <button
                                             type="button"
-                                            disabled={!isReportAuthorized}
+                                            disabled={!isReportAuthorized || printingKey === "report-header"}
                                             onClick={() => {
                                                 setPreviewType("report-with-header");
                                                 handlePrint("report", true);
@@ -298,18 +335,22 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                     <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
                                         <button
                                             type="button"
-                                            disabled={!isReportAuthorized}
+                                            disabled={!isReportAuthorized || downloadingKey === "report-no-header"}
                                             onClick={() => handleDownload("report", false)}
                                             className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                                             title={isReportAuthorized ? "Download PDF without header for letterhead paper" : "Report available after Pathologist Authorization"}
                                         >
-                                            <Download className="w-3.5 h-3.5" />
-                                            <span>Download PDF</span>
+                                            {downloadingKey === "report-no-header" ? (
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                <Download className="w-3.5 h-3.5" />
+                                            )}
+                                            <span>{downloadingKey === "report-no-header" ? "Preparing..." : "Download PDF"}</span>
                                         </button>
 
                                         <button
                                             type="button"
-                                            disabled={!isReportAuthorized}
+                                            disabled={!isReportAuthorized || printingKey === "report-no-header"}
                                             onClick={() => {
                                                 setPreviewType("report-no-header");
                                                 handlePrint("report", false);
@@ -366,16 +407,22 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                     <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
                                         <button
                                             type="button"
+                                            disabled={downloadingKey === "receipt-header"}
                                             onClick={() => handleDownload("receipt", true)}
-                                            className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                                            className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                                             title="Download receipt PDF with header and footer"
                                         >
-                                            <Download className="w-3.5 h-3.5" />
-                                            <span>Download PDF</span>
+                                            {downloadingKey === "receipt-header" ? (
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                <Download className="w-3.5 h-3.5" />
+                                            )}
+                                            <span>{downloadingKey === "receipt-header" ? "Preparing..." : "Download PDF"}</span>
                                         </button>
 
                                         <button
                                             type="button"
+                                            disabled={printingKey === "receipt-header"}
                                             onClick={() => {
                                                 setPreviewType("receipt-with-header");
                                                 handlePrint("receipt", true);
@@ -424,16 +471,22 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                                     <div className="flex items-center gap-2 pt-0.5" onClick={(e) => e.stopPropagation()}>
                                         <button
                                             type="button"
+                                            disabled={downloadingKey === "receipt-no-header"}
                                             onClick={() => handleDownload("receipt", false)}
-                                            className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-slate-700 hover:bg-slate-800 active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                                            className="flex-1 py-1.5 px-3 text-xs font-extrabold text-white bg-slate-700 hover:bg-slate-800 disabled:bg-slate-400 active:scale-98 rounded-lg transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
                                             title="Download receipt PDF without header (letterhead)"
                                         >
-                                            <Download className="w-3.5 h-3.5" />
-                                            <span>Download PDF</span>
+                                            {downloadingKey === "receipt-no-header" ? (
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                            ) : (
+                                                <Download className="w-3.5 h-3.5" />
+                                            )}
+                                            <span>{downloadingKey === "receipt-no-header" ? "Preparing..." : "Download PDF"}</span>
                                         </button>
 
                                         <button
                                             type="button"
+                                            disabled={printingKey === "receipt-no-header"}
                                             onClick={() => {
                                                 setPreviewType("receipt-no-header");
                                                 handlePrint("receipt", false);
@@ -472,7 +525,7 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                         </div>
                     </div>
 
-                    {/* RIGHT PANEL: Live Interactive PDF Preview */}
+                    {/* RIGHT PANEL: Instant HTML Preview */}
                     <div className="flex-1 flex flex-col bg-slate-900 overflow-hidden">
                         
                         {/* Preview Toolbar */}
@@ -541,18 +594,26 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                             <div className="flex items-center gap-2">
                                 <button
                                     type="button"
+                                    disabled={downloadingKey === activeKey}
                                     onClick={() => handleDownload(activeDocKind, currentWithHeader)}
-                                    className="px-3 py-1 text-xs font-bold text-white bg-slate-700 hover:bg-slate-600 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer"
+                                    className="px-3 py-1 text-xs font-bold text-white bg-slate-700 hover:bg-slate-600 disabled:opacity-60 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer"
                                     title="Download currently previewed PDF"
                                 >
-                                    <Download className="w-3.5 h-3.5" />
-                                    <span className="hidden sm:inline">Download</span>
+                                    {downloadingKey === activeKey ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                        <Download className="w-3.5 h-3.5" />
+                                    )}
+                                    <span className="hidden sm:inline">
+                                        {downloadingKey === activeKey ? "Preparing..." : "Download"}
+                                    </span>
                                 </button>
                                 <button
                                     type="button"
+                                    disabled={printingKey === activeKey}
                                     onClick={() => handlePrint(activeDocKind, currentWithHeader)}
-                                    className="px-3 py-1 text-xs font-bold text-white bg-slate-700 hover:bg-slate-600 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer"
-                                    title="Print currently previewed PDF"
+                                    className="px-3 py-1 text-xs font-bold text-white bg-slate-700 hover:bg-slate-600 disabled:opacity-60 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer"
+                                    title="Print currently previewed document"
                                 >
                                     <Printer className="w-3.5 h-3.5" />
                                     <span className="hidden sm:inline">Print</span>
@@ -560,11 +621,11 @@ export default function PathologyReportModal({ record, isOpen, onClose }: Pathol
                             </div>
                         </div>
 
-                        {/* PDF Iframe Viewer */}
+                        {/* Instant HTML Preview Iframe */}
                         <div className="flex-1 p-2 sm:p-3 bg-slate-900/95 flex flex-col min-h-0">
                             <iframe
-                                key={`report-pdf-viewer-${previewType}-${record._id}`}
-                                src={getApiUrl(`/api/admin/registrations/${record._id}/${activePdfEndpoint}?header=${currentWithHeader}#toolbar=0&navpanes=0&scrollbar=1&view=FitH`)}
+                                key={`report-html-viewer-${previewType}-${record._id}`}
+                                src={getApiUrl(`/api/admin/registrations/${record._id}/${activeHtmlEndpoint}?header=${currentWithHeader}&v=${record._id}`)}
                                 className="w-full flex-1 rounded-lg border border-slate-700 shadow-md bg-white"
                                 title={`Official ${activeDocKind === "receipt" ? "Receipt" : "Pathology Report"} ${record.registrationNumber}`}
                             />

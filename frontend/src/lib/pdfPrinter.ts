@@ -67,3 +67,64 @@ export async function printPdfDirect(pdfUrl: string): Promise<void> {
   }
 }
 
+/**
+ * Prints an HTML report/receipt directly via a hidden iframe without waiting for backend Puppeteer PDF generation.
+ * Triggers the native browser print dialog with zero PDF conversion latency.
+ */
+export async function printHtmlDirect(htmlUrl: string): Promise<void> {
+  try {
+    const response = await fetch(htmlUrl, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`Failed to fetch HTML for printing: HTTP ${response.status}`);
+    }
+
+    const htmlText = await response.text();
+
+    const existing = document.getElementById("html-direct-print-frame");
+    if (existing) {
+      existing.remove();
+    }
+
+    const iframe = document.createElement("iframe");
+    iframe.id = "html-direct-print-frame";
+    iframe.style.position = "fixed";
+    iframe.style.top = "-9999px";
+    iframe.style.left = "-9999px";
+    iframe.style.width = "210mm";
+    iframe.style.height = "297mm";
+    iframe.style.border = "none";
+    document.body.appendChild(iframe);
+
+    iframe.onload = () => {
+      setTimeout(() => {
+        let printed = false;
+        try {
+          if (iframe.contentWindow) {
+            iframe.contentWindow.focus();
+            iframe.contentWindow.print();
+            printed = true;
+          }
+        } catch (e) {
+          console.warn("HTML iframe direct print failed; falling back to print window:", e);
+        }
+
+        if (!printed) {
+          const win = window.open(htmlUrl, "_blank");
+          win?.focus();
+        }
+
+        setTimeout(() => {
+          try {
+            iframe.remove();
+          } catch {}
+        }, 120000);
+      }, 150);
+    };
+
+    iframe.srcdoc = htmlText;
+  } catch (err) {
+    console.error("Print HTML error:", err);
+    window.open(htmlUrl, "_blank");
+  }
+}
+

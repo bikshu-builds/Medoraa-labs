@@ -45,6 +45,7 @@ import {
   Tag,
   Layers,
   PackageCheck,
+  ArrowRightLeft,
 } from "lucide-react";
 import { getApiUrl } from "@/lib/api";
 import { printPdfDirect } from "@/lib/pdfPrinter";
@@ -720,6 +721,44 @@ const PatientRegistrationForm: React.FC = () => {
 
   const [isTransferModalOpen, setIsTransferModalOpen] =
     useState<boolean>(false);
+  const [openTransferPdfRegId, setOpenTransferPdfRegId] = useState<string | null>(null);
+
+  const handleDownloadTransferPdf = async (
+    regId: string,
+    testName?: string,
+    testId?: string,
+    fileName?: string
+  ) => {
+    try {
+      const token = localStorage.getItem("adminToken");
+      const params = new URLSearchParams();
+      if (testId) params.set("testId", String(testId));
+      if (testName) params.set("testName", testName);
+      const url = getApiUrl(`/api/admin/registrations/${regId}/transfer-pdf?${params.toString()}`);
+
+      const res = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.message || `Download failed (${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = fileName || "transferred-test-report.pdf";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(blobUrl);
+    } catch (err: any) {
+      alert(err?.message || "Failed to download transferred PDF");
+    }
+  };
 
   // Doctor Referral Pricing Helpers
   const getSelectedDoctorRecord = () => {
@@ -4299,6 +4338,14 @@ const PatientRegistrationForm: React.FC = () => {
                         const regEnteredCount = reg.testResults ? reg.testResults.filter((t: any) => t.resultValue && String(t.resultValue).trim() !== "" && String(t.resultValue).trim() !== "—").length : 0;
                         const regTotalCount = reg.testResults && reg.testResults.length > 0 ? reg.testResults.length : (reg.tests ? reg.tests.length : 0);
                         const regPendingCount = Math.max(0, regTotalCount - regEnteredCount);
+                        const transferredTests = (reg.testResults || []).filter((t: any) => t.transfer?.isTransferred);
+                        const hasTransferredTest = transferredTests.length > 0;
+                        const transferredWithPdf = transferredTests.filter((t: any) => Boolean(t.transfer?.pdfUrl));
+                        const transferTooltip = hasTransferredTest
+                          ? transferredTests
+                              .map((t: any) => `${t.testName || "Test"} → ${t.transfer?.labName || "Outsourced Lab"}${t.transfer?.labBranch ? ` (${t.transfer.labBranch})` : ""}`)
+                              .join(" | ")
+                          : "";
                         return (
                           <tr
                             key={reg._id}
@@ -4322,9 +4369,78 @@ const PatientRegistrationForm: React.FC = () => {
                             </td>
                             <td className="px-6 py-4">
                               <div className="flex flex-col gap-0.5">
-                                <span className="font-extrabold text-slate-800 dark:text-slate-100">
-                                  {reg.patientName}
-                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                                    {reg.patientName}
+                                  </span>
+                                  {hasTransferredTest && (
+                                    <div className="relative inline-flex items-center gap-1">
+                                      <span
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/60 text-[9px] font-black uppercase tracking-wider"
+                                        title={`Transferred Test(s): ${transferTooltip}`}
+                                      >
+                                        <ArrowRightLeft className="w-2.5 h-2.5" />
+                                        <span>Transferred</span>
+                                      </span>
+                                      {transferredWithPdf.length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (transferredWithPdf.length === 1) {
+                                              const item = transferredWithPdf[0];
+                                              handleDownloadTransferPdf(
+                                                reg._id,
+                                                item.testName,
+                                                item.testId,
+                                                item.transfer.pdfFileName || `${item.testName || "transferred-test"}.pdf`
+                                              );
+                                            } else {
+                                              setOpenTransferPdfRegId((prev) => (prev === reg._id ? null : reg._id));
+                                            }
+                                          }}
+                                          className="p-1 rounded-md bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-800/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/60 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                                          title={
+                                            transferredWithPdf.length === 1
+                                              ? `Download PDF for ${transferredWithPdf[0].testName || "transferred test"}`
+                                              : `Download uploaded PDF (${transferredWithPdf.length} tests)`
+                                          }
+                                        >
+                                          <Download className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                      {transferredWithPdf.length > 1 && openTransferPdfRegId === reg._id && (
+                                        <div
+                                          className="absolute left-0 top-full mt-1 z-30 w-56 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl p-1.5 space-y-1"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <div className="px-2 py-1 text-[9px] font-black uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800">
+                                            Transferred Test PDFs
+                                          </div>
+                                          {transferredWithPdf.map((t: any, pIdx: number) => (
+                                            <button
+                                              key={pIdx}
+                                              type="button"
+                                              onClick={() => {
+                                                handleDownloadTransferPdf(
+                                                  reg._id,
+                                                  t.testName,
+                                                  t.testId,
+                                                  t.transfer.pdfFileName || `${t.testName || "transferred-test"}.pdf`
+                                                );
+                                                setOpenTransferPdfRegId(null);
+                                              }}
+                                              className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-left text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 hover:text-indigo-700 cursor-pointer"
+                                            >
+                                              <span className="truncate">{t.testName || "Test"}</span>
+                                              <Download className="w-3 h-3 shrink-0 text-indigo-600" />
+                                            </button>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                                 <div className="flex items-center gap-1.5 mt-0.5">
                                   <span className="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 text-[9px] font-black rounded uppercase">
                                     {reg.age?.value} {reg.age?.type}

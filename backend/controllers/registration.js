@@ -174,6 +174,29 @@ const allocateTotalPatientSeq = async () => {
   return counter.seq;
 };
 
+const MAX_PDF_CACHE_ENTRIES = 25;
+const pdfBufferCache = new Map();
+
+const getCachedPdf = (cacheKey) => {
+  const entry = pdfBufferCache.get(cacheKey);
+  if (!entry) return null;
+  pdfBufferCache.delete(cacheKey);
+  pdfBufferCache.set(cacheKey, entry);
+  return entry;
+};
+
+const setCachedPdf = (cacheKey, buffer) => {
+  if (!buffer) return;
+  if (pdfBufferCache.has(cacheKey)) {
+    pdfBufferCache.delete(cacheKey);
+  }
+  pdfBufferCache.set(cacheKey, buffer);
+  if (pdfBufferCache.size > MAX_PDF_CACHE_ENTRIES) {
+    const oldestKey = pdfBufferCache.keys().next().value;
+    if (oldestKey !== undefined) pdfBufferCache.delete(oldestKey);
+  }
+};
+
 // Build download filename: report-<patientName>-<totalpatientcount>.pdf / receipt-<patientName>-<totalpatientcount>.pdf
 const buildPdfDownloadFilename = (prefix, registration, includeHeaderFooter = true) => {
   const safeName =
@@ -1152,21 +1175,41 @@ exports.downloadReportPDF = async (req, res) => {
     const duplex = req.query.duplex === 'true';
     const appendBackLast = includeHeaderFooter && isDownload && !autoPrint;
 
-    // Generate PDF Buffer
+    // Generate or serve cached PDF Buffer
     const [labSettings, referredDoctorDegree] = await Promise.all([
-      Settings.findOne().select("containerAliases defaultReportHeading").lean(),
+      Settings.findOne().select("containerAliases defaultReportHeading updatedAt").lean(),
       resolveReferredDoctorDegree(registration.referredBy),
     ]);
-    const pdfBuffer = await generatePathologyPDF(registration, {
+    const cacheKey = [
+      "report",
+      String(registration._id),
+      registration.updatedAt ? new Date(registration.updatedAt).getTime() : "",
       includeHeaderFooter,
+      isDownload,
       autoPrint,
       duplex,
       appendBackLast,
-      containerAliases: labSettings?.containerAliases || {},
-      defaultReportHeading: labSettings?.defaultReportHeading?.trim() || "Blood Test",
-      referredDoctorDegree,
-      _timing: timing,
-    });
+      labSettings?.updatedAt ? new Date(labSettings.updatedAt).getTime() : "",
+      labSettings?.defaultReportHeading || "",
+      referredDoctorDegree || "",
+    ].join(":");
+
+    let pdfBuffer = getCachedPdf(cacheKey);
+    if (!pdfBuffer) {
+      pdfBuffer = await generatePathologyPDF(registration, {
+        includeHeaderFooter,
+        autoPrint,
+        duplex,
+        appendBackLast,
+        containerAliases: labSettings?.containerAliases || {},
+        defaultReportHeading: labSettings?.defaultReportHeading?.trim() || "Blood Test",
+        referredDoctorDegree,
+        _timing: timing,
+      });
+      setCachedPdf(cacheKey, pdfBuffer);
+    } else if (timing) {
+      timing.pdfSizeKb = (pdfBuffer.length / 1024).toFixed(1);
+    }
 
     const filename = buildPdfDownloadFilename("report", registration, includeHeaderFooter);
 
@@ -1380,15 +1423,30 @@ exports.downloadReceiptPDF = async (req, res) => {
 
     const autoPrint = req.query.autoprint === 'true' || req.query.print === 'true';
     const duplex = req.query.duplex === 'true';
-    const labSettings = await Settings.findOne().select("containerAliases").lean();
-
-    const pdfBuffer = await generateReceiptPDF(registration, {
+    const labSettings = await Settings.findOne().select("containerAliases updatedAt").lean();
+    const cacheKey = [
+      "receipt",
+      String(registration._id),
+      registration.updatedAt ? new Date(registration.updatedAt).getTime() : "",
       includeHeaderFooter,
       autoPrint,
       duplex,
-      containerAliases: labSettings?.containerAliases || {},
-      _timing: timing,
-    });
+      labSettings?.updatedAt ? new Date(labSettings.updatedAt).getTime() : "",
+    ].join(":");
+
+    let pdfBuffer = getCachedPdf(cacheKey);
+    if (!pdfBuffer) {
+      pdfBuffer = await generateReceiptPDF(registration, {
+        includeHeaderFooter,
+        autoPrint,
+        duplex,
+        containerAliases: labSettings?.containerAliases || {},
+        _timing: timing,
+      });
+      setCachedPdf(cacheKey, pdfBuffer);
+    } else if (timing) {
+      timing.pdfSizeKb = (pdfBuffer.length / 1024).toFixed(1);
+    }
 
     const filename = buildPdfDownloadFilename("receipt", registration, includeHeaderFooter);
 
@@ -1621,6 +1679,218 @@ exports.deleteRegistration = async (req, res) => {
   } catch (err) {
     console.error("Delete Registration Error:", err);
     res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// @desc    Transfer a single test from Examiner Desk to an outsourced lab (with optional Cloudinary PDF)
+// @route   PUT /api/admin/registrations/:id/transfer-test
+exports.transferSingleTest = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { testId, testName, testIndex, labName, labBranch, amount } = req.body;
+
+    if (!labName || !String(labName).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Lab Name is required",
+      });
+    }
+
+    const parsedAmount = amount !== undefined && amount !== "" ? Number(amount) : 0;
+    if (Number.isNaN(parsedAmount) || parsedAmount < 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Amount must be a valid non-negative number",
+      });
+    }
+
+    const registration = await PatientRegistration.findById(id).populate("tests");
+    if (!registration) {
+      return res.status(404).json({
+        success: false,
+        message: "Registration not found",
+      });
+    }
+
+    // Ensure testResults is populated if it was empty while tests array has items
+    if ((!registration.testResults || registration.testResults.length === 0) && Array.isArray(registration.tests) && registration.tests.length > 0) {
+      registration.testResults = registration.tests.map((s) => ({
+        testId: s._id,
+        testName: s.testName || s.name || "Test",
+        resultValue: "",
+        unit: s.units && s.units !== "-" ? s.units : s.unit && s.unit !== "-" ? s.unit : "",
+        referenceRange: s.referenceRange || "-",
+        organ: s.organ || "-",
+        category: s.category || "-",
+        method: s.method || "-",
+        flag: "Normal",
+      }));
+    }
+
+    // Locate the target test entry
+    let targetIdx = -1;
+    const idxNum = testIndex !== undefined && testIndex !== "" ? Number(testIndex) : -1;
+    if (!Number.isNaN(idxNum) && idxNum >= 0 && idxNum < registration.testResults.length) {
+      targetIdx = idxNum;
+    } else if (testId) {
+      targetIdx = registration.testResults.findIndex(
+        (tr) => tr.testId && String(tr.testId) === String(testId)
+      );
+    }
+    if (targetIdx === -1 && testName) {
+      const normName = String(testName).trim().toLowerCase();
+      targetIdx = registration.testResults.findIndex(
+        (tr) => String(tr.testName || "").trim().toLowerCase() === normName
+      );
+    }
+
+    if (targetIdx === -1) {
+      return res.status(404).json({
+        success: false,
+        message: "Target test not found on this registration",
+      });
+    }
+
+    const existingTransfer = registration.testResults[targetIdx].transfer || {};
+    let pdfUrl = existingTransfer.pdfUrl || "";
+    let pdfPublicId = existingTransfer.pdfPublicId || "";
+    let pdfFileName = existingTransfer.pdfFileName || "";
+
+    if (req.file) {
+      if (
+        req.file.mimetype !== "application/pdf" &&
+        !String(req.file.originalname || "").toLowerCase().endsWith(".pdf")
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Only PDF files are allowed",
+        });
+      }
+      const { uploadPdfToCloudinary, deleteFromCloudinary } = require("../services/cloudinaryUpload");
+      const uploaded = await uploadPdfToCloudinary(
+        req.file.buffer,
+        req.file.originalname
+      );
+      if (pdfPublicId && pdfPublicId !== uploaded.publicId) {
+        deleteFromCloudinary(pdfPublicId).catch(() => {});
+      }
+      pdfUrl = uploaded.url;
+      pdfPublicId = uploaded.publicId;
+      pdfFileName = uploaded.originalFilename;
+    }
+
+    registration.testResults[targetIdx].transfer = {
+      isTransferred: true,
+      labName: String(labName).trim(),
+      labBranch: String(labBranch || "").trim(),
+      amount: parsedAmount,
+      pdfUrl,
+      pdfPublicId,
+      pdfFileName,
+      transferredAt: new Date(),
+      transferredBy: req.user ? req.user.name || req.user.email || "Examiner" : "Examiner",
+    };
+
+    registration.markModified("testResults");
+    await registration.save();
+
+    const populated = await PatientRegistration.findById(registration._id)
+      .populate({
+        path: "tests",
+        populate: { path: "doctorPricing.doctorId", select: "doctorName doctorCode" },
+      })
+      .populate("profiles");
+
+    res.status(200).json({
+      success: true,
+      message: "Test transferred successfully",
+      data: populated,
+    });
+  } catch (err) {
+    console.error("Transfer Single Test Error:", err);
+    res.status(500).json({
+      success: false,
+      message: err.message || "Failed to transfer test",
+    });
+  }
+};
+
+// @desc    Download uploaded Cloudinary PDF for a transferred test using a signed URL
+// @route   GET /api/admin/registrations/:id/transfer-pdf
+exports.downloadTransferredTestPdf = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { testIndex, testId, testName } = req.query;
+
+    const registration = await PatientRegistration.findById(id).lean();
+    if (!registration) {
+      return res.status(404).json({ success: false, message: "Registration not found" });
+    }
+
+    const results = Array.isArray(registration.testResults) ? registration.testResults : [];
+    let target = null;
+
+    if (testIndex !== undefined && testIndex !== "") {
+      const idx = Number(testIndex);
+      if (!Number.isNaN(idx) && idx >= 0 && idx < results.length) {
+        target = results[idx];
+      }
+    }
+    if (!target && testId) {
+      target = results.find((tr) => tr.testId && String(tr.testId) === String(testId));
+    }
+    if (!target && testName) {
+      const norm = String(testName).trim().toLowerCase();
+      target = results.find((tr) => String(tr.testName || "").trim().toLowerCase() === norm);
+    }
+    if (!target) {
+      target = results.find((tr) => tr.transfer && tr.transfer.isTransferred && tr.transfer.pdfUrl);
+    }
+
+    if (!target || !target.transfer || (!target.transfer.pdfPublicId && !target.transfer.pdfUrl)) {
+      return res.status(404).json({
+        success: false,
+        message: "No transferred PDF found for this test",
+      });
+    }
+
+    const { getSignedPdfDownloadUrl } = require("../services/cloudinaryUpload");
+    let downloadUrl = target.transfer.pdfUrl;
+
+    if (target.transfer.pdfPublicId) {
+      downloadUrl = getSignedPdfDownloadUrl(target.transfer.pdfPublicId);
+    } else if (downloadUrl && downloadUrl.includes("/raw/upload/")) {
+      // Fallback: extract publicId from legacy Cloudinary URL if pdfPublicId wasn't stored
+      const afterUpload = downloadUrl.split("/raw/upload/")[1] || "";
+      const publicIdFromUrl = afterUpload.replace(/^v\d+\//, "");
+      if (publicIdFromUrl) {
+        downloadUrl = getSignedPdfDownloadUrl(decodeURIComponent(publicIdFromUrl));
+      }
+    }
+
+    const upstream = await fetch(downloadUrl);
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => "");
+      return res.status(upstream.status).json({
+        success: false,
+        message: `Failed to fetch PDF from Cloudinary (${upstream.status}): ${errText || upstream.statusText}`,
+      });
+    }
+
+    const arrayBuffer = await upstream.arrayBuffer();
+    const safeFileName = String(
+      target.transfer.pdfFileName || `${target.testName || "transferred-test"}.pdf`
+    ).replace(/["\r\n]/g, "");
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeFileName}"`);
+    res.send(Buffer.from(arrayBuffer));
+  } catch (err) {
+    console.error("Download Transferred Test PDF Error:", err);
+    res.status(500).json({
+      success: false,
+      message: err.message || "Failed to download transferred PDF",
+    });
   }
 };
 
